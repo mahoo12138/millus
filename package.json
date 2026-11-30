@@ -25,6 +25,10 @@
     "./prompt": {
       "types": "./dist/schema/ai-prompt.d.ts",
       "import": "./dist/schema/ai-prompt.js"
+    },
+    "./trace": {
+      "types": "./dist/trace/index.d.ts",
+      "import": "./dist/trace/index.js"
     }
   },
   "scripts": {

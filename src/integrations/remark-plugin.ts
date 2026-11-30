@@ -6,12 +6,18 @@
  */
 
 import {
+  hasStepsSpec,
   parseIllustrationSpecText,
   validateIllustrationSpec,
   VALID_PRESET_STYLES,
   type PresetStyle,
+  type StepSceneMeta,
 } from "../schema/spec.ts";
 import { compileIllustration } from "../compiler/index.ts";
+import {
+  compileSteppedIllustration,
+  resolvePosterStepIndex,
+} from "../compiler/step-compiler.ts";
 import { createSsrThemeTokens } from "../runtime/theme-observer.ts";
 import { TextMeasurer } from "../runtime/text-measurer.ts";
 import { renderSceneGraphToSvgString } from "../runtime/svg-dom-renderer.ts";
@@ -25,6 +31,10 @@ export interface RemarkAiIllustrationOptions {
   responsive?: "reflow" | "scale";
   /** Pre-render static inline SVG fallback at build time for Zero-CLS, SEO, and RSS readers (default: true) */
   prerenderSvg?: boolean;
+  /** Poster step to pre-render for stepped illustrations: "last" | "first" | 0-based index (overrides spec.playback.poster when set) */
+  poster?: "last" | "first" | number;
+  /** Emit accessible `<details class="ai-ill-storyboard"><ol>...</ol></details>` caption list for stepped specs (default: true) */
+  storyboard?: boolean;
   /** Output AST mode: "html" for standard Markdown, "mdx" for MDX v2+ (mdxJsxFlowElement), or "auto" (default) */
   mode?: "auto" | "html" | "mdx";
   /** Optional custom YAML parser override */
@@ -147,12 +157,27 @@ function createObjectExpressionAttribute(
   };
 }
 
+function buildStoryboardHtml(stepsMeta: StepSceneMeta[]): string {
+  const items = stepsMeta
+    .map((m, idx) => {
+      const label = [m.chapter, m.caption || m.title]
+        .filter(Boolean)
+        .join(" — ");
+      if (!label) return "";
+      return `<li value="${idx + 1}">${escapeHtmlAttr(label)}</li>`;
+    })
+    .filter(Boolean);
+  if (items.length === 0) return "";
+  return `<details class="ai-ill-storyboard"><summary>步骤文字说明 (${items.length} 步)</summary><ol>${items.join("")}</ol></details>`;
+}
+
 export function remarkAiIllustration(
   options: RemarkAiIllustrationOptions = {}
 ) {
   const tagName = sanitizeTagName(options.tagName || "ai-illustration");
   const responsive = options.responsive === "scale" ? "scale" : "reflow";
   const prerenderSvg = options.prerenderSvg ?? true;
+  const emitStoryboard = options.storyboard ?? true;
   const configuredMode = options.mode || "auto";
   const defaultPreset =
     options.defaultPreset && VALID_PRESET_STYLES.has(options.defaultPreset)
@@ -205,6 +230,7 @@ export function remarkAiIllustration(
           let ssrSvg = "";
           let ssrWidth = 0;
           let ssrHeight = 0;
+          let storyboardHtml = "";
 
           if (prerenderSvg) {
             const ssrTheme = createSsrThemeTokens(
@@ -212,21 +238,46 @@ export function remarkAiIllustration(
               check.spec.style?.roughness
             );
             const ssrMeasurer = new TextMeasurer({ forceHeadless: true });
-            const ssrScene = compileIllustration(
-              check.spec,
-              ssrTheme,
-              { compactViewport: false },
-              ssrMeasurer
-            );
-            ssrWidth = ssrScene.width;
-            ssrHeight = ssrScene.height;
             const idPrefix = `ill-ssr-${hashText(
               `${raw}|${effectivePreset || "clean"}`
             )}-${currentBlockIdx}`;
-            ssrSvg = renderSceneGraphToSvgString(ssrScene, {
-              idPrefix,
-              includeCssVarDefaults: true,
-            });
+
+            if (hasStepsSpec(check.spec)) {
+              const compiled = compileSteppedIllustration(
+                check.spec,
+                ssrTheme,
+                { compactViewport: false },
+                ssrMeasurer
+              );
+              const posterIdx = resolvePosterStepIndex(
+                check.spec,
+                compiled.totalSteps,
+                options.poster
+              );
+              const posterScene = compiled.scenes[posterIdx];
+              ssrWidth = compiled.width;
+              ssrHeight = compiled.height;
+              ssrSvg = renderSceneGraphToSvgString(posterScene, {
+                idPrefix,
+                includeCssVarDefaults: true,
+              });
+              if (emitStoryboard && compiled.totalSteps > 1) {
+                storyboardHtml = buildStoryboardHtml(compiled.stepsMeta);
+              }
+            } else {
+              const ssrScene = compileIllustration(
+                check.spec,
+                ssrTheme,
+                { compactViewport: false },
+                ssrMeasurer
+              );
+              ssrWidth = ssrScene.width;
+              ssrHeight = ssrScene.height;
+              ssrSvg = renderSceneGraphToSvgString(ssrScene, {
+                idPrefix,
+                includeCssVarDefaults: true,
+              });
+            }
           }
 
           if (isMdx) {
@@ -284,6 +335,23 @@ export function remarkAiIllustration(
                 children: [],
               });
             }
+            if (storyboardHtml) {
+              mdxChildren.push({
+                type: "mdxJsxFlowElement",
+                name: "div",
+                attributes: [
+                  {
+                    type: "mdxJsxAttribute",
+                    name: "className",
+                    value: "ai-ill-storyboard",
+                  },
+                  createObjectExpressionAttribute("dangerouslySetInnerHTML", {
+                    __html: storyboardHtml,
+                  }),
+                ],
+                children: [],
+              });
+            }
 
             node.children[i] = {
               type: "mdxJsxFlowElement",
@@ -307,7 +375,7 @@ export function remarkAiIllustration(
 
             node.children[i] = {
               type: "html",
-              value: `<${tagName}${presetAttr} responsive="${escapeHtmlAttr(responsive)}"${ssrSizeAttrs}><script type="application/json">${serialized}</script>${ssrFallbackHtml}</${tagName}>`,
+              value: `<${tagName}${presetAttr} responsive="${escapeHtmlAttr(responsive)}"${ssrSizeAttrs}><script type="application/json">${serialized}</script>${ssrFallbackHtml}${storyboardHtml}</${tagName}>`,
             };
           }
         } else {

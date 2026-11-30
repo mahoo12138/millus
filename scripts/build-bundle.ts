@@ -20,7 +20,7 @@ const distDir = path.join(rootDir, "dist");
 fs.rmSync(distDir, { recursive: true, force: true });
 fs.mkdirSync(distDir, { recursive: true });
 
-// 1. Multi-entry ESM bundles for package exports (".", "./remark", "./prompt")
+// 1. Multi-entry ESM bundles for package exports (".", "./remark", "./prompt", "./trace")
 await esbuild.build({
   entryPoints: {
     index: path.join(rootDir, "src/index.ts"),
@@ -29,6 +29,7 @@ await esbuild.build({
       "src/integrations/remark-plugin.ts"
     ),
     "schema/ai-prompt": path.join(rootDir, "src/schema/ai-prompt.ts"),
+    "trace/index": path.join(rootDir, "src/trace/index.ts"),
   },
   outdir: distDir,
   bundle: true,
@@ -98,6 +99,8 @@ const outputs = [
   "dist/integrations/remark-plugin.d.ts",
   "dist/schema/ai-prompt.js",
   "dist/schema/ai-prompt.d.ts",
+  "dist/trace/index.js",
+  "dist/trace/index.d.ts",
 ];
 
 for (const rel of outputs) {
