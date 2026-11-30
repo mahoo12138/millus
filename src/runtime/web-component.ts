@@ -1,25 +1,40 @@
 /**
  * <ai-illustration> Standard Web Component Runtime
  * Framework-agnostic CustomElement with ThemeObserver, ResizeObserver, Child MutationObserver,
- * Sub-Anchor Hover Focus Highlighting, and Floating Toolbar (Clean/Sketch/Blueprint, Pan/Zoom, HiDPI PNG Export).
+ * Sub-Anchor Hover Focus Highlighting, Floating Toolbar (Clean/Sketch/Blueprint, Pan/Zoom, HiDPI PNG Export),
+ * and Remotion-inspired Step-by-Step Explainer Player with Magic Move transitions, captions, and controls.
  */
 
 import {
+  hasStepsSpec,
   parseIllustrationSpecText,
   validateIllustrationSpec,
   VALID_PRESET_STYLES,
   type IllustrationSpec,
   type PresetStyle,
   type SceneGraph,
+  type StepTransitionType,
 } from "../schema/spec.ts";
 import { compileIllustration } from "../compiler/index.ts";
+import {
+  compileSteppedIllustration,
+  type CompiledSteppedIllustration,
+} from "../compiler/step-compiler.ts";
 import {
   computeThemeFingerprint,
   resolveThemeTokens,
   ThemeObserver,
 } from "./theme-observer.ts";
 import { TextMeasurer } from "./text-measurer.ts";
-import { renderSceneGraphToSvgString } from "./svg-dom-renderer.ts";
+import {
+  renderSceneGraphToSvgString,
+  resolveStepVisualSets,
+} from "./svg-dom-renderer.ts";
+import {
+  animateStepTransition,
+  type ActiveTransitionHandle,
+  type StepNavigationDirection,
+} from "./step-animator.ts";
 
 const COMPONENT_STYLES = `
 :host {
@@ -28,6 +43,10 @@ const COMPONENT_STYLES = `
   width: 100%;
   margin: 1.25rem 0;
   font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  outline: none;
+}
+:host(:focus-visible) .ai-ill-wrapper {
+  box-shadow: 0 0 0 2px var(--_ctrl-primary, #3b82f6);
 }
 .ai-ill-wrapper {
   position: relative;
@@ -86,6 +105,136 @@ const COMPONENT_STYLES = `
   width: 100%;
   overflow-x: auto;
 }
+/* Step Explainer Controls & Caption */
+.ai-ill-stepper {
+  margin-top: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--_ctrl-border, rgba(148, 163, 184, 0.28));
+  background: var(--_ctrl-surface, rgba(15, 23, 42, 0.04));
+  color: var(--_ctrl-text, #0f172a);
+  overflow: hidden;
+}
+.ai-ill-caption-bar {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--_ctrl-border, rgba(148, 163, 184, 0.22));
+  font-size: 13px;
+  line-height: 1.5;
+  min-height: 20px;
+}
+.ai-ill-caption-bar.is-empty {
+  display: none;
+}
+.ai-ill-chapter-pill {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--_ctrl-primary-soft, rgba(59, 130, 246, 0.14));
+  color: var(--_ctrl-primary, #3b82f6);
+  border: 1px solid var(--_ctrl-primary-border, rgba(59, 130, 246, 0.3));
+}
+.ai-ill-caption-text {
+  margin: 0;
+  color: var(--_ctrl-text, inherit);
+  font-weight: 500;
+}
+.ai-ill-controls-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 12px;
+}
+.ai-ill-nav-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.ai-ill-step-btn {
+  appearance: none;
+  border: 1px solid var(--_ctrl-border, rgba(148, 163, 184, 0.3));
+  background: var(--_ctrl-bg, transparent);
+  color: var(--_ctrl-text, inherit);
+  font-size: 12px;
+  font-weight: 600;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+.ai-ill-step-btn:hover:not(:disabled) {
+  border-color: var(--_ctrl-primary, #3b82f6);
+  color: var(--_ctrl-primary, #3b82f6);
+}
+.ai-ill-step-btn.is-playing {
+  background: var(--_ctrl-primary-soft, rgba(59, 130, 246, 0.15));
+  border-color: var(--_ctrl-primary, #3b82f6);
+  color: var(--_ctrl-primary, #3b82f6);
+}
+.ai-ill-step-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+.ai-ill-dots {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  flex: 1;
+  justify-content: center;
+  min-width: 120px;
+}
+.ai-ill-chapter-sep {
+  width: 1px;
+  height: 12px;
+  background: var(--_ctrl-border, rgba(148, 163, 184, 0.4));
+  margin: 0 3px;
+}
+.ai-ill-dot {
+  appearance: none;
+  border: none;
+  padding: 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--_ctrl-muted, rgba(148, 163, 184, 0.45));
+  opacity: 0.55;
+  cursor: pointer;
+  transition: transform 0.16s ease, width 0.18s ease, background-color 0.16s ease, opacity 0.16s ease;
+}
+.ai-ill-dot:hover {
+  opacity: 0.9;
+  transform: scale(1.2);
+}
+.ai-ill-dot.is-visited {
+  opacity: 0.8;
+  background: var(--_ctrl-primary, #3b82f6);
+}
+.ai-ill-dot.is-current {
+  width: 22px;
+  opacity: 1;
+  background: var(--_ctrl-primary, #3b82f6);
+}
+.ai-ill-step-counter {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--_ctrl-muted, #64748b);
+  min-width: 44px;
+  text-align: right;
+  user-select: none;
+}
 .ai-ill-error {
   padding: 14px 16px;
   border-radius: 8px;
@@ -114,7 +263,22 @@ const COMPONENT_STYLES = `
   top: 18px;
   right: 24px;
   display: flex;
+  align-items: center;
   gap: 8px;
+}
+.ai-ill-modal-caption {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(86vw, 760px);
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f1f5f9;
+  font-size: 13px;
+  text-align: center;
 }
 .ai-ill-modal-viewport {
   width: 92vw;
@@ -154,6 +318,36 @@ export function computeSafePngExportScale(
   return Math.max(0.5, Math.min(preferredScale, maxDimScale, maxAreaScale));
 }
 
+const STEP_ICONS = {
+  first: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3.5" y1="3.5" x2="3.5" y2="12.5"/><polyline points="12 3.5 6.5 8 12 12.5"/></svg>`,
+  prev: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="10.5 3.5 5.5 8 10.5 12.5"/></svg>`,
+  play: `<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4.5 3.2 13 8l-8.5 4.8V3.2z"/></svg>`,
+  pause: `<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="3" width="3.2" height="10" rx="0.8"/><rect x="9.3" y="3" width="3.2" height="10" rx="0.8"/></svg>`,
+  next: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="5.5 3.5 10.5 8 5.5 12.5"/></svg>`,
+  last: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 3.5 9.5 8 4 12.5"/><line x1="12.5" y1="3.5" x2="12.5" y2="12.5"/></svg>`,
+};
+
+function escapeHtmlText(str: string): string {
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function parseDeepLinkStep(elementId: string | null): number | undefined {
+  if (!elementId || typeof window === "undefined" || !window.location?.hash) {
+    return undefined;
+  }
+  const hash = window.location.hash.replace(/^#/, "");
+  const prefix = `${elementId}:step=`;
+  if (!hash.startsWith(prefix)) return undefined;
+  const raw = hash.slice(prefix.length);
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 0 ? n : undefined;
+}
+
 const BaseHTMLElement: typeof HTMLElement =
   typeof HTMLElement !== "undefined"
     ? HTMLElement
@@ -161,7 +355,16 @@ const BaseHTMLElement: typeof HTMLElement =
 
 export class AiIllustrationElement extends BaseHTMLElement {
   static get observedAttributes(): string[] {
-    return ["spec", "preset", "responsive", "toolbar"];
+    return [
+      "spec",
+      "preset",
+      "responsive",
+      "toolbar",
+      "step",
+      "controls",
+      "autoplay",
+      "loop",
+    ];
   }
 
   private shadow: ShadowRoot;
@@ -172,6 +375,16 @@ export class AiIllustrationElement extends BaseHTMLElement {
   private specFromProperty = false;
   private lastDomSpecText: string | null = null;
   private currentScene: SceneGraph | null = null;
+  private compiledSteps: CompiledSteppedIllustration | null = null;
+  private activeStepIndex = 0;
+  private hasInitializedStep = false;
+  private activeTransition?: ActiveTransitionHandle;
+  private autoplayTimer?: ReturnType<typeof setTimeout>;
+  private playing = false;
+  private isInView = true;
+  private intersectionObserver?: IntersectionObserver;
+  private visibilityHandler?: () => void;
+  private keydownHandler?: (e: KeyboardEvent) => void;
   private themeObserver?: ThemeObserver;
   private resizeObserver?: ResizeObserver;
   private childObserver?: MutationObserver;
@@ -209,6 +422,9 @@ export class AiIllustrationElement extends BaseHTMLElement {
   }
 
   set spec(val: IllustrationSpec | string | null) {
+    this.pause();
+    this.activeTransition?.cancel();
+    this.activeTransition = undefined;
     if (val === null) {
       this.specFromProperty = false;
       this.parsedSpec = null;
@@ -222,8 +438,27 @@ export class AiIllustrationElement extends BaseHTMLElement {
       this.parsedSpec = val;
       this.parseError = null;
     }
+    this.compiledSteps = null;
+    this.hasInitializedStep = false;
+    this.activeStepIndex = 0;
     this.lastRenderKey = "";
     this.render();
+  }
+
+  get stepCount(): number {
+    return this.compiledSteps ? this.compiledSteps.totalSteps : 1;
+  }
+
+  get currentStep(): number {
+    return this.activeStepIndex;
+  }
+
+  set currentStep(idx: number) {
+    this.goto(idx);
+  }
+
+  get isPlaying(): boolean {
+    return this.playing;
   }
 
   public computeIsCompact(width = this.containerWidth): boolean {
@@ -232,6 +467,181 @@ export class AiIllustrationElement extends BaseHTMLElement {
     }
     const responsiveAttr = this.getAttribute("responsive") || "reflow";
     return responsiveAttr === "reflow" && width < COMPACT_BREAKPOINT_PX;
+  }
+
+  private resolveInitialStep(totalSteps: number): number {
+    const clamp = (n: number) => Math.max(0, Math.min(totalSteps - 1, n));
+    const attrVal = this.getAttribute("step");
+    if (attrVal !== null && attrVal.trim() !== "") {
+      const n = Number(attrVal);
+      if (Number.isInteger(n) && n >= 0) return clamp(n);
+    }
+    const hashStep = parseDeepLinkStep(this.getAttribute("id"));
+    if (hashStep !== undefined) return clamp(hashStep);
+    return 0;
+  }
+
+  private isLoopEnabled(): boolean {
+    const attr = this.getAttribute("loop");
+    if (attr === "true" || attr === "") return true;
+    if (attr === "false") return false;
+    return Boolean(this.parsedSpec?.playback?.loop);
+  }
+
+  private getAutoplayMode(): false | "inview" | "always" {
+    const attr = this.getAttribute("autoplay");
+    if (attr === "false") return false;
+    if (attr === "inview") return "inview";
+    if (attr === "true" || attr === "") return "always";
+    const pb = this.parsedSpec?.playback?.autoplay;
+    if (pb === "inview") return "inview";
+    if (pb === true) return "always";
+    return false;
+  }
+
+  /**
+   * Navigates to step `index` (0-based) with Magic Move / fade / cut transition.
+   */
+  public goto(
+    index: number,
+    opts: {
+      direction?: StepNavigationDirection;
+      transition?: StepTransitionType;
+      silent?: boolean;
+    } = {}
+  ): void {
+    if (!this.compiledSteps || this.compiledSteps.totalSteps <= 1) return;
+    const total = this.compiledSteps.totalSteps;
+    const target = Math.max(0, Math.min(total - 1, Math.floor(index)));
+    const prevIdx = this.activeStepIndex;
+    if (target === prevIdx && this.currentScene) return;
+
+    const direction: StepNavigationDirection =
+      opts.direction ??
+      (target > prevIdx
+        ? "forward"
+        : target < prevIdx
+        ? "backward"
+        : "jump");
+
+    this.activeTransition?.cancel();
+    this.activeTransition = undefined;
+
+    const prevScene = this.currentScene;
+    const nextScene = this.compiledSteps.scenes[target];
+    this.activeStepIndex = target;
+    this.currentScene = nextScene;
+
+    const stageEl = this.rootEl?.querySelector(".ai-ill-stage") as HTMLElement | null;
+    const prevSvgEl = stageEl?.querySelector(".ai-ill-svg") as SVGSVGElement | null;
+    const detachedPrevSvg = prevSvgEl
+      ? (prevSvgEl.cloneNode(true) as SVGSVGElement)
+      : null;
+
+    if (stageEl) {
+      stageEl.innerHTML = renderSceneGraphToSvgString(nextScene, {
+        idPrefix: this.instancePrefix,
+      });
+      const nextSvgEl = stageEl.querySelector(".ai-ill-svg") as SVGSVGElement | null;
+      if (nextSvgEl) {
+        this.bindSvgHoverEvents(nextSvgEl);
+        this.activeTransition = animateStepTransition(
+          detachedPrevSvg,
+          nextSvgEl,
+          prevScene,
+          nextScene,
+          {
+            direction,
+            transitionOverride: opts.transition,
+          }
+        );
+      }
+    }
+
+    this.syncStepperUi();
+    this.syncOpenLightbox();
+
+    if (!opts.silent && typeof CustomEvent !== "undefined") {
+      this.dispatchEvent(
+        new CustomEvent("stepchange", {
+          detail: {
+            index: target,
+            total,
+            previousIndex: prevIdx,
+            step: nextScene.step,
+          },
+          bubbles: true,
+          composed: true,
+        })
+      );
+    }
+
+    if (this.playing) {
+      this.scheduleNextAutoplayTick();
+    }
+  }
+
+  public next(): void {
+    if (!this.compiledSteps) return;
+    if (this.activeStepIndex < this.compiledSteps.totalSteps - 1) {
+      this.goto(this.activeStepIndex + 1, { direction: "forward" });
+    } else if (this.isLoopEnabled()) {
+      this.goto(0, { direction: "forward" });
+    }
+  }
+
+  public prev(): void {
+    if (!this.compiledSteps) return;
+    if (this.activeStepIndex > 0) {
+      this.goto(this.activeStepIndex - 1, { direction: "backward" });
+    }
+  }
+
+  public play(): void {
+    if (!this.compiledSteps || this.compiledSteps.totalSteps <= 1) return;
+    if (this.playing) return;
+    if (
+      this.activeStepIndex >= this.compiledSteps.totalSteps - 1 &&
+      !this.isLoopEnabled()
+    ) {
+      this.goto(0, { direction: "jump" });
+    }
+    this.playing = true;
+    this.syncStepperUi();
+    this.scheduleNextAutoplayTick();
+  }
+
+  public pause(): void {
+    if (this.autoplayTimer !== undefined) {
+      clearTimeout(this.autoplayTimer);
+      this.autoplayTimer = undefined;
+    }
+    if (this.playing) {
+      this.playing = false;
+      this.syncStepperUi();
+    }
+  }
+
+  private scheduleNextAutoplayTick(): void {
+    if (this.autoplayTimer !== undefined) {
+      clearTimeout(this.autoplayTimer);
+      this.autoplayTimer = undefined;
+    }
+    if (!this.playing || !this.compiledSteps) return;
+    if (typeof document !== "undefined" && document.hidden) return;
+    if (!this.isInView) return;
+
+    const delayMs = this.currentScene?.step?.durationMs ?? 2400;
+    this.autoplayTimer = setTimeout(() => {
+      if (!this.playing || !this.compiledSteps) return;
+      if (this.activeStepIndex < this.compiledSteps.totalSteps - 1) {
+        this.goto(this.activeStepIndex + 1, { direction: "forward" });
+      } else if (this.isLoopEnabled()) {
+        this.goto(0, { direction: "forward" });
+      } else {
+        this.pause();
+      }
+    }, delayMs);
   }
 
   connectedCallback(): void {
@@ -271,6 +681,8 @@ export class AiIllustrationElement extends BaseHTMLElement {
         if (this.specFromProperty || this.getAttribute("spec")) return;
         const changed = this.loadSpecFromDom(true);
         if (changed) {
+          this.compiledSteps = null;
+          this.hasInitializedStep = false;
           this.lastRenderKey = "";
           this.render();
         }
@@ -282,16 +694,99 @@ export class AiIllustrationElement extends BaseHTMLElement {
       });
     }
 
+    if (typeof IntersectionObserver !== "undefined") {
+      this.intersectionObserver = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            this.isInView = entry.isIntersecting;
+            const mode = this.getAutoplayMode();
+            if (entry.isIntersecting) {
+              if (mode === "inview" && !this.playing) {
+                this.play();
+              } else if (this.playing) {
+                this.scheduleNextAutoplayTick();
+              }
+            } else if (this.playing) {
+              if (this.autoplayTimer !== undefined) {
+                clearTimeout(this.autoplayTimer);
+                this.autoplayTimer = undefined;
+              }
+            }
+          }
+        },
+        { threshold: 0.25 }
+      );
+      this.intersectionObserver.observe(this);
+    }
+
+    if (typeof document !== "undefined") {
+      this.visibilityHandler = () => {
+        if (document.hidden) {
+          if (this.autoplayTimer !== undefined) {
+            clearTimeout(this.autoplayTimer);
+            this.autoplayTimer = undefined;
+          }
+        } else if (this.playing) {
+          this.scheduleNextAutoplayTick();
+        }
+      };
+      document.addEventListener("visibilitychange", this.visibilityHandler);
+    }
+
+    this.keydownHandler = (e: KeyboardEvent) => {
+      if (!this.compiledSteps || this.compiledSteps.totalSteps <= 1) return;
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        this.pause();
+        this.next();
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        this.pause();
+        this.prev();
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        this.pause();
+        this.goto(0, { direction: "jump" });
+      } else if (e.key === "End") {
+        e.preventDefault();
+        this.pause();
+        this.goto(this.compiledSteps.totalSteps - 1, { direction: "jump" });
+      } else if (e.key === " ") {
+        const activeTag = (
+          this.shadow.activeElement?.tagName || ""
+        ).toLowerCase();
+        if (activeTag !== "button") {
+          e.preventDefault();
+          if (this.playing) this.pause();
+          else this.play();
+        }
+      }
+    };
+    this.addEventListener("keydown", this.keydownHandler);
+
     this.render();
   }
 
   disconnectedCallback(): void {
+    this.pause();
+    this.activeTransition?.cancel();
+    this.activeTransition = undefined;
     this.themeObserver?.disconnect();
     this.themeObserver = undefined;
     this.resizeObserver?.disconnect();
     this.resizeObserver = undefined;
     this.childObserver?.disconnect();
     this.childObserver = undefined;
+    this.intersectionObserver?.disconnect();
+    this.intersectionObserver = undefined;
+    if (this.visibilityHandler && typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", this.visibilityHandler);
+      this.visibilityHandler = undefined;
+    }
+    if (this.keydownHandler) {
+      this.removeEventListener("keydown", this.keydownHandler);
+      this.keydownHandler = undefined;
+    }
     this.closeFullscreenLightbox();
   }
 
@@ -302,6 +797,9 @@ export class AiIllustrationElement extends BaseHTMLElement {
   ): void {
     if (oldVal === newVal) return;
     if (name === "spec") {
+      this.pause();
+      this.compiledSteps = null;
+      this.hasInitializedStep = false;
       if (newVal) {
         this.parseSpecString(newVal);
       } else if (!this.specFromProperty) {
@@ -315,6 +813,19 @@ export class AiIllustrationElement extends BaseHTMLElement {
         newVal && VALID_PRESET_STYLES.has(newVal)
           ? (newVal as PresetStyle)
           : undefined;
+    } else if (name === "step") {
+      if (newVal !== null && newVal.trim() !== "") {
+        const n = Number(newVal);
+        if (Number.isInteger(n) && n >= 0) {
+          if (this.compiledSteps && this.isConnected) {
+            this.goto(n);
+            return;
+          }
+          this.activeStepIndex = n;
+          this.hasInitializedStep = true;
+        }
+      }
+      return;
     }
     this.lastRenderKey = "";
     if (this.isConnected) {
@@ -330,12 +841,13 @@ export class AiIllustrationElement extends BaseHTMLElement {
       return scriptEl.textContent.trim();
     }
 
-    // Collect plain light-DOM text while ignoring pre-rendered SSR fallback containers
+    // Collect plain light-DOM text while ignoring pre-rendered SSR fallback & storyboard containers
     const textParts: string[] = [];
     for (const node of Array.from(this.childNodes)) {
       if (
         node.nodeType === 1 &&
-        (node as Element).classList?.contains("ai-ill-ssr-fallback")
+        ((node as Element).classList?.contains("ai-ill-ssr-fallback") ||
+          (node as Element).classList?.contains("ai-ill-storyboard"))
       ) {
         continue;
       }
@@ -387,6 +899,127 @@ export class AiIllustrationElement extends BaseHTMLElement {
     this.rootEl.appendChild(errDiv);
   }
 
+  private buildStepperHtml(compiled: CompiledSteppedIllustration): string {
+    const idx = this.activeStepIndex;
+    const total = compiled.totalSteps;
+    const meta = compiled.stepsMeta[idx];
+
+    let dotsHtml = "";
+    let prevChapter: string | undefined;
+    for (let i = 0; i < total; i++) {
+      const m = compiled.stepsMeta[i];
+      if (i > 0 && m.chapter && m.chapter !== prevChapter) {
+        dotsHtml += `<span class="ai-ill-chapter-sep" aria-hidden="true"></span>`;
+      }
+      prevChapter = m.chapter ?? prevChapter;
+      const cls = [
+        "ai-ill-dot",
+        i === idx ? "is-current" : i < idx ? "is-visited" : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      const tip = m.title || m.caption || `Step ${i + 1}`;
+      dotsHtml += `<button class="${cls}" type="button" data-step-dot="${i}" aria-label="跳至第 ${i + 1} 步" title="${escapeHtmlText(tip)}"></button>`;
+    }
+
+    const hasCaption = Boolean(meta?.caption || meta?.chapter);
+    const chapterPill = meta?.chapter
+      ? `<span class="ai-ill-chapter-pill">${escapeHtmlText(meta.chapter)}</span>`
+      : "";
+    const captionText = meta?.caption
+      ? `<p class="ai-ill-caption-text">${escapeHtmlText(meta.caption)}</p>`
+      : "";
+
+    return `
+      <div class="ai-ill-stepper" role="region" aria-label="步骤讲解控制条">
+        <div class="ai-ill-caption-bar ${hasCaption ? "" : "is-empty"}" aria-live="polite">
+          ${chapterPill}${captionText}
+        </div>
+        <div class="ai-ill-controls-bar">
+          <div class="ai-ill-nav-group">
+            <button class="ai-ill-step-btn" type="button" data-step-action="first" ${idx === 0 ? "disabled" : ""} title="第一步 (Home)" aria-label="第一步">${STEP_ICONS.first}</button>
+            <button class="ai-ill-step-btn" type="button" data-step-action="prev" ${idx === 0 ? "disabled" : ""} title="上一步 (←)" aria-label="上一步">${STEP_ICONS.prev}</button>
+            <button class="ai-ill-step-btn ${this.playing ? "is-playing" : ""}" type="button" data-step-action="toggle-play" title="${this.playing ? "暂停 (Space)" : "自动播放 (Space)"}" aria-label="${this.playing ? "暂停" : "自动播放"}">${this.playing ? STEP_ICONS.pause : STEP_ICONS.play}</button>
+            <button class="ai-ill-step-btn" type="button" data-step-action="next" ${idx >= total - 1 && !this.isLoopEnabled() ? "disabled" : ""} title="下一步 (→)" aria-label="下一步">${STEP_ICONS.next}</button>
+            <button class="ai-ill-step-btn" type="button" data-step-action="last" ${idx >= total - 1 ? "disabled" : ""} title="最后一步 (End)" aria-label="最后一步">${STEP_ICONS.last}</button>
+          </div>
+          <div class="ai-ill-dots" role="tablist" aria-label="步骤进度">${dotsHtml}</div>
+          <div class="ai-ill-step-counter">${idx + 1} / ${total}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  private syncStepperUi(): void {
+    if (!this.rootEl || !this.compiledSteps) return;
+    const stepper = this.rootEl.querySelector(".ai-ill-stepper");
+    if (!stepper) return;
+
+    const idx = this.activeStepIndex;
+    const total = this.compiledSteps.totalSteps;
+    const meta = this.compiledSteps.stepsMeta[idx];
+
+    const captionBar = stepper.querySelector(".ai-ill-caption-bar");
+    if (captionBar) {
+      const hasCaption = Boolean(meta?.caption || meta?.chapter);
+      captionBar.classList.toggle("is-empty", !hasCaption);
+      const chapterPill = meta?.chapter
+        ? `<span class="ai-ill-chapter-pill">${escapeHtmlText(meta.chapter)}</span>`
+        : "";
+      const captionText = meta?.caption
+        ? `<p class="ai-ill-caption-text">${escapeHtmlText(meta.caption)}</p>`
+        : "";
+      captionBar.innerHTML = `${chapterPill}${captionText}`;
+    }
+
+    const firstBtn = stepper.querySelector<HTMLButtonElement>('[data-step-action="first"]');
+    const prevBtn = stepper.querySelector<HTMLButtonElement>('[data-step-action="prev"]');
+    const playBtn = stepper.querySelector<HTMLButtonElement>('[data-step-action="toggle-play"]');
+    const nextBtn = stepper.querySelector<HTMLButtonElement>('[data-step-action="next"]');
+    const lastBtn = stepper.querySelector<HTMLButtonElement>('[data-step-action="last"]');
+    if (firstBtn) firstBtn.disabled = idx === 0;
+    if (prevBtn) prevBtn.disabled = idx === 0;
+    if (nextBtn) nextBtn.disabled = idx >= total - 1 && !this.isLoopEnabled();
+    if (lastBtn) lastBtn.disabled = idx >= total - 1;
+    if (playBtn) {
+      playBtn.classList.toggle("is-playing", this.playing);
+      playBtn.innerHTML = this.playing ? STEP_ICONS.pause : STEP_ICONS.play;
+      playBtn.title = this.playing ? "暂停 (Space)" : "自动播放 (Space)";
+    }
+
+    stepper.querySelectorAll<HTMLButtonElement>("[data-step-dot]").forEach((dot) => {
+      const di = Number(dot.getAttribute("data-step-dot"));
+      dot.classList.toggle("is-current", di === idx);
+      dot.classList.toggle("is-visited", di < idx);
+    });
+
+    const counter = stepper.querySelector(".ai-ill-step-counter");
+    if (counter) counter.textContent = `${idx + 1} / ${total}`;
+  }
+
+  private syncOpenLightbox(): void {
+    if (!this.modalHostEl || !this.currentScene) return;
+    const openModalCanvas = this.modalHostEl.querySelector(
+      ".ai-ill-modal-canvas"
+    ) as HTMLElement | null;
+    if (openModalCanvas) {
+      openModalCanvas.innerHTML = renderSceneGraphToSvgString(this.currentScene, {
+        idPrefix: `${this.instancePrefix}-modal`,
+      });
+    }
+    const modalCaption = this.modalHostEl.querySelector(
+      ".ai-ill-modal-caption"
+    ) as HTMLElement | null;
+    if (modalCaption) {
+      const cap = this.currentScene.step?.caption || "";
+      const counter = this.compiledSteps
+        ? `[${this.activeStepIndex + 1}/${this.compiledSteps.totalSteps}] `
+        : "";
+      modalCaption.textContent = cap ? `${counter}${cap}` : counter.trim();
+      modalCaption.style.display = modalCaption.textContent ? "" : "none";
+    }
+  }
+
   public render(): void {
     this.ensureShadowStructure();
     if (!this.parsedSpec && !this.parseError) {
@@ -422,6 +1055,7 @@ export class AiIllustrationElement extends BaseHTMLElement {
 
     const isCompact = this.computeIsCompact();
     const showToolbar = this.getAttribute("toolbar") !== "false";
+    const showControls = this.getAttribute("controls") !== "false";
     const themeFp = computeThemeFingerprint(this);
 
     // Preserve SSR pixel dimensions on initial non-compact hydration for Zero-CLS parity
@@ -438,6 +1072,7 @@ export class AiIllustrationElement extends BaseHTMLElement {
       activePreset || "",
       isCompact ? "1" : "0",
       showToolbar ? "1" : "0",
+      showControls ? "1" : "0",
       useSsrMeasurer ? "1" : "0",
       themeFp,
     ].join("::");
@@ -445,6 +1080,9 @@ export class AiIllustrationElement extends BaseHTMLElement {
     if (renderKey === this.lastRenderKey && this.currentScene) {
       return;
     }
+
+    this.activeTransition?.cancel();
+    this.activeTransition = undefined;
 
     const theme = resolveThemeTokens(
       this,
@@ -456,12 +1094,39 @@ export class AiIllustrationElement extends BaseHTMLElement {
       ? this.headlessMeasurer
       : this.measurer;
 
-    const scene = compileIllustration(
-      validation.spec,
-      theme,
-      { compactViewport: isCompact },
-      activeMeasurer
-    );
+    let scene: SceneGraph;
+    if (hasStepsSpec(validation.spec)) {
+      const compiled = compileSteppedIllustration(
+        validation.spec,
+        theme,
+        { compactViewport: isCompact },
+        activeMeasurer
+      );
+      this.compiledSteps = compiled;
+      if (!this.hasInitializedStep) {
+        this.activeStepIndex = this.resolveInitialStep(compiled.totalSteps);
+        this.hasInitializedStep = true;
+      } else {
+        this.activeStepIndex = Math.max(
+          0,
+          Math.min(compiled.totalSteps - 1, this.activeStepIndex)
+        );
+      }
+      scene = compiled.scenes[this.activeStepIndex];
+      if (!this.hasAttribute("tabindex") && typeof this.setAttribute === "function") {
+        this.setAttribute("tabindex", "0");
+      }
+    } else {
+      this.compiledSteps = null;
+      this.activeStepIndex = 0;
+      scene = compileIllustration(
+        validation.spec,
+        theme,
+        { compactViewport: isCompact },
+        activeMeasurer
+      );
+    }
+
     this.currentScene = scene;
     this.lastRenderKey = renderKey;
 
@@ -476,8 +1141,22 @@ export class AiIllustrationElement extends BaseHTMLElement {
         ? "⊞ Blueprint"
         : "◇ Clean";
 
+    const isStepped =
+      this.compiledSteps !== null && this.compiledSteps.totalSteps > 1;
+    const primaryTone = theme.colors.tones.primary;
+    const ctrlVarsStyle = [
+      `--_ctrl-bg:${theme.colors.bg}`,
+      `--_ctrl-surface:${theme.colors.surface}`,
+      `--_ctrl-border:${theme.colors.border}`,
+      `--_ctrl-text:${theme.colors.text}`,
+      `--_ctrl-muted:${theme.colors.textMuted}`,
+      `--_ctrl-primary:${primaryTone.main}`,
+      `--_ctrl-primary-soft:${primaryTone.softBg}`,
+      `--_ctrl-primary-border:${primaryTone.softBorder}`,
+    ].join(";");
+
     this.rootEl.innerHTML = `
-      <div class="ai-ill-wrapper" data-mode="${theme.mode}" data-preset="${scene.preset}">
+      <div class="ai-ill-wrapper" data-mode="${theme.mode}" data-preset="${scene.preset}" style="${ctrlVarsStyle}">
         ${
           showToolbar
             ? `<div class="ai-ill-toolbar" role="toolbar" aria-label="Illustration controls">
@@ -500,32 +1179,29 @@ export class AiIllustrationElement extends BaseHTMLElement {
             : ""
         }
         <div class="ai-ill-stage">${svgHtml}</div>
+        ${
+          isStepped && showControls && this.compiledSteps
+            ? this.buildStepperHtml(this.compiledSteps)
+            : ""
+        }
       </div>
     `;
 
-    // If fullscreen lightbox is open during a theme/preset update, refresh its SVG in place
-    if (this.modalHostEl) {
-      const openModalCanvas = this.modalHostEl.querySelector(
-        ".ai-ill-modal-canvas"
-      ) as HTMLElement | null;
-      if (openModalCanvas) {
-        openModalCanvas.innerHTML = renderSceneGraphToSvgString(scene, {
-          idPrefix: `${this.instancePrefix}-modal`,
-        });
-      }
-    }
-
+    this.syncOpenLightbox();
     this.bindInteractiveEvents();
+
+    if (isStepped && this.getAutoplayMode() === "always" && !this.playing) {
+      this.play();
+    }
   }
 
-  private bindInteractiveEvents(): void {
-    if (!this.rootEl) return;
-    const svgEl = this.rootEl.querySelector(".ai-ill-svg") as SVGSVGElement | null;
-    if (!svgEl || !this.currentScene) return;
+  private bindSvgHoverEvents(svgEl: SVGSVGElement): void {
+    const scene = this.currentScene;
+    if (!scene) return;
+    const adjacency = scene.adjacency;
+    const baseStepVisuals = resolveStepVisualSets(scene);
 
-    const adjacency = this.currentScene.adjacency;
-
-    const applyFocus = (focusKey: string | null) => {
+    const restoreBaseStepFocus = () => {
       const allNodes = svgEl.querySelectorAll<SVGGElement>(".ai-ill-node");
       const allEdges = svgEl.querySelectorAll<SVGGElement>(".ai-ill-edge");
       const allEdgeLabels = svgEl.querySelectorAll<SVGGElement>(
@@ -537,7 +1213,7 @@ export class AiIllustrationElement extends BaseHTMLElement {
         ".ai-ill-callout-link"
       );
 
-      if (!focusKey || !adjacency[focusKey]) {
+      if (!baseStepVisuals.hasFocus) {
         svgEl.classList.remove("has-focus");
         allNodes.forEach((el) =>
           el.classList.remove("is-active", "is-dimmed")
@@ -554,6 +1230,50 @@ export class AiIllustrationElement extends BaseHTMLElement {
         );
         return;
       }
+
+      svgEl.classList.add("has-focus");
+      allNodes.forEach((el) => {
+        const nid = el.getAttribute("data-node-id") || "";
+        el.classList.toggle("is-active", baseStepVisuals.focusNodes.has(nid));
+        el.classList.toggle("is-dimmed", !baseStepVisuals.focusNodes.has(nid));
+      });
+      allEdges.forEach((el) => {
+        const eid = el.getAttribute("data-edge-id") || "";
+        el.classList.toggle("is-active", baseStepVisuals.focusEdges.has(eid));
+        el.classList.toggle("is-dimmed", !baseStepVisuals.focusEdges.has(eid));
+      });
+      allEdgeLabels.forEach((el) => {
+        const eid = el.getAttribute("data-edge-id") || "";
+        el.classList.toggle("is-active", baseStepVisuals.focusEdges.has(eid));
+        el.classList.toggle("is-dimmed", !baseStepVisuals.focusEdges.has(eid));
+      });
+      allAnchors.forEach((el) => {
+        const aid = el.getAttribute("data-anchor-id") || "";
+        el.classList.toggle("is-active", baseStepVisuals.focusAnchors.has(aid));
+      });
+      allCalloutLinks.forEach((el) => {
+        const nid = el.getAttribute("data-node-id") || "";
+        el.classList.toggle("is-active", baseStepVisuals.focusNodes.has(nid));
+        el.classList.toggle("is-dimmed", !baseStepVisuals.focusNodes.has(nid));
+      });
+    };
+
+    const applyFocus = (focusKey: string | null) => {
+      if (!focusKey || !adjacency[focusKey]) {
+        restoreBaseStepFocus();
+        return;
+      }
+
+      const allNodes = svgEl.querySelectorAll<SVGGElement>(".ai-ill-node");
+      const allEdges = svgEl.querySelectorAll<SVGGElement>(".ai-ill-edge");
+      const allEdgeLabels = svgEl.querySelectorAll<SVGGElement>(
+        ".ai-ill-edge-label"
+      );
+      const allAnchors =
+        svgEl.querySelectorAll<SVGElement>(".ai-ill-subanchor");
+      const allCalloutLinks = svgEl.querySelectorAll<SVGGElement>(
+        ".ai-ill-callout-link"
+      );
 
       const activeSet = adjacency[focusKey];
       svgEl.classList.add("has-focus");
@@ -614,6 +1334,7 @@ export class AiIllustrationElement extends BaseHTMLElement {
 
     // Sub-anchor hover takes priority over parent node hover
     svgEl.addEventListener("mouseover", (e) => {
+      if (this.playing) return;
       const target = e.target as Element | null;
       if (!target) return;
 
@@ -651,6 +1372,14 @@ export class AiIllustrationElement extends BaseHTMLElement {
     svgEl.addEventListener("mouseleave", () => {
       applyFocus(null);
     });
+  }
+
+  private bindInteractiveEvents(): void {
+    if (!this.rootEl) return;
+    const svgEl = this.rootEl.querySelector(".ai-ill-svg") as SVGSVGElement | null;
+    if (svgEl && this.currentScene) {
+      this.bindSvgHoverEvents(svgEl);
+    }
 
     // Toolbar actions
     const toolbar = this.rootEl.querySelector(".ai-ill-toolbar");
@@ -683,6 +1412,41 @@ export class AiIllustrationElement extends BaseHTMLElement {
         this.copyCurrentSvg(btn);
       }
     });
+
+    // Stepper controls
+    const stepper = this.rootEl.querySelector(".ai-ill-stepper");
+    stepper?.addEventListener("click", (e) => {
+      const target = e.target as Element;
+      const dotBtn = target.closest("[data-step-dot]") as HTMLElement | null;
+      if (dotBtn) {
+        const idx = Number(dotBtn.getAttribute("data-step-dot"));
+        if (Number.isInteger(idx)) {
+          this.pause();
+          this.goto(idx);
+        }
+        return;
+      }
+
+      const actBtn = target.closest("[data-step-action]") as HTMLElement | null;
+      if (!actBtn) return;
+      const act = actBtn.getAttribute("data-step-action");
+      if (act === "first") {
+        this.pause();
+        this.goto(0, { direction: "jump" });
+      } else if (act === "prev") {
+        this.pause();
+        this.prev();
+      } else if (act === "next") {
+        this.pause();
+        this.next();
+      } else if (act === "last" && this.compiledSteps) {
+        this.pause();
+        this.goto(this.compiledSteps.totalSteps - 1, { direction: "jump" });
+      } else if (act === "toggle-play") {
+        if (this.playing) this.pause();
+        else this.play();
+      }
+    });
   }
 
   private closeFullscreenLightbox(): void {
@@ -704,10 +1468,21 @@ export class AiIllustrationElement extends BaseHTMLElement {
     const svgHtml = renderSceneGraphToSvgString(this.currentScene, {
       idPrefix: `${this.instancePrefix}-modal`,
     });
+    const isStepped =
+      this.compiledSteps !== null && this.compiledSteps.totalSteps > 1;
+    const stepControlsHtml = isStepped
+      ? `<button class="ai-ill-btn" data-modal-action="prev-step">◀ 上一步</button>
+         <button class="ai-ill-btn" data-modal-action="next-step">下一步 ▶</button>`
+      : "";
+    const initialCaption = this.currentScene.step?.caption
+      ? `[${this.activeStepIndex + 1}/${this.compiledSteps?.totalSteps || 1}] ${this.currentScene.step.caption}`
+      : "";
+
     const modal = document.createElement("div");
     modal.className = "ai-ill-modal";
     modal.innerHTML = `
       <div class="ai-ill-modal-header">
+        ${stepControlsHtml}
         <button class="ai-ill-btn" data-modal-action="reset">100% 重置</button>
         <button class="ai-ill-btn" data-modal-action="close">✕ 关闭 (Esc)</button>
       </div>
@@ -716,6 +1491,11 @@ export class AiIllustrationElement extends BaseHTMLElement {
           ${svgHtml}
         </div>
       </div>
+      ${
+        isStepped
+          ? `<div class="ai-ill-modal-caption" style="${initialCaption ? "" : "display:none;"}">${escapeHtmlText(initialCaption)}</div>`
+          : ""
+      }
     `;
 
     let scale = 1;
@@ -779,6 +1559,12 @@ export class AiIllustrationElement extends BaseHTMLElement {
       (e) => {
         if (e.key === "Escape") {
           this.closeFullscreenLightbox();
+        } else if (isStepped && e.key === "ArrowRight") {
+          e.preventDefault();
+          this.next();
+        } else if (isStepped && e.key === "ArrowLeft") {
+          e.preventDefault();
+          this.prev();
         }
       },
       { signal }
@@ -796,6 +1582,10 @@ export class AiIllustrationElement extends BaseHTMLElement {
           tx = 0;
           ty = 0;
           updateTransform();
+        } else if (act === "prev-step") {
+          this.prev();
+        } else if (act === "next-step") {
+          this.next();
         }
       },
       { signal }

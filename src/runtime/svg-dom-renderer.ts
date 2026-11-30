@@ -157,15 +157,58 @@ function renderDecoration(
   nodeId: string,
   idx: number,
   roughness: number,
-  prefix: string
+  prefix: string,
+  highlightAnchors?: ReadonlySet<string>,
+  activeAnchors?: ReadonlySet<string>
 ): string {
   switch (dec.kind) {
-    case "rect":
-      return `<rect x="${safeNum(dec.x)}" y="${safeNum(dec.y)}" width="${safeNum(dec.width)}" height="${safeNum(dec.height)}" rx="${safeNum(dec.rx)}" fill="${sanitizeColor(dec.fill, "none")}" stroke="${sanitizeColor(dec.stroke, "none")}" stroke-width="${safeNum(dec.strokeWidth)}" />`;
+    case "rect": {
+      const dash = sanitizeDasharray(dec.strokeDasharray);
+      const dashAttr = dash ? ` stroke-dasharray="${dash}"` : "";
+      const opAttr =
+        dec.opacity !== undefined && dec.opacity !== 1
+          ? ` opacity="${Math.max(0, Math.min(1, safeNum(dec.opacity, 1)))}"`
+          : "";
+      return `<rect x="${safeNum(dec.x)}" y="${safeNum(dec.y)}" width="${safeNum(dec.width)}" height="${safeNum(dec.height)}" rx="${safeNum(dec.rx)}" fill="${sanitizeColor(dec.fill, "none")}" stroke="${sanitizeColor(dec.stroke, "none")}" stroke-width="${safeNum(dec.strokeWidth)}"${dashAttr}${opAttr} />`;
+    }
 
     case "code-line":
-    case "table-cell":
-      return `<rect class="ai-ill-subanchor" data-anchor-id="${escapeAttr(dec.anchorId || "")}" x="${safeNum(dec.x)}" y="${safeNum(dec.y)}" width="${safeNum(dec.width)}" height="${safeNum(dec.height)}" rx="${safeNum(dec.rx, dec.kind === "code-line" ? 3 : 0)}" fill="${sanitizeColor(dec.fill, "transparent")}" />`;
+    case "table-cell": {
+      const aid = dec.anchorId || "";
+      const clsParts = ["ai-ill-subanchor"];
+      if (aid && activeAnchors?.has(aid)) clsParts.push("is-active");
+      if (aid && highlightAnchors?.has(aid)) clsParts.push("is-step-highlighted");
+      const strokeAttr = dec.stroke
+        ? ` stroke="${sanitizeColor(dec.stroke, "none")}" stroke-width="${safeNum(dec.strokeWidth, 1)}"`
+        : "";
+      return `<rect class="${clsParts.join(" ")}" data-anchor-id="${escapeAttr(aid)}" x="${safeNum(dec.x)}" y="${safeNum(dec.y)}" width="${safeNum(dec.width)}" height="${safeNum(dec.height)}" rx="${safeNum(dec.rx, dec.kind === "code-line" ? 3 : 0)}" fill="${sanitizeColor(dec.fill, "transparent")}"${strokeAttr} />`;
+    }
+
+    case "group": {
+      const childrenSvg = (dec.children || [])
+        .map((c, ci) =>
+          renderDecoration(
+            c,
+            rough,
+            nodeId,
+            idx * 100 + ci,
+            roughness,
+            prefix,
+            highlightAnchors,
+            activeAnchors
+          )
+        )
+        .join("");
+      const morphAttr = dec.morphId
+        ? ` data-morph-id="${escapeAttr(dec.morphId)}"`
+        : "";
+      const cls = dec.morphId ? "ai-ill-morph-part" : "ai-ill-dec-group";
+      const opAttr =
+        dec.opacity !== undefined && dec.opacity !== 1
+          ? ` opacity="${Math.max(0, Math.min(1, safeNum(dec.opacity, 1)))}"`
+          : "";
+      return `<g class="${cls}"${morphAttr} transform="translate(${safeNum(dec.x).toFixed(1)}, ${safeNum(dec.y).toFixed(1)})"${opAttr}>${childrenSvg}</g>`;
+    }
 
     case "circle":
       return `<circle cx="${safeNum(dec.x)}" cy="${safeNum(dec.y)}" r="${safeNum(dec.r, 4)}" fill="${sanitizeColor(dec.fill, "none")}" stroke="${sanitizeColor(dec.stroke, "none")}" />`;
@@ -456,26 +499,176 @@ function renderCalloutConnector(
   </g>`;
 }
 
+export interface StepVisualSets {
+  hasFocus: boolean;
+  focusNodes: Set<string>;
+  focusEdges: Set<string>;
+  focusAnchors: Set<string>;
+  highlightNodes: Set<string>;
+  highlightEdges: Set<string>;
+  highlightAnchors: Set<string>;
+}
+
+/**
+ * Resolves explicit step `focus` and `highlight` target lists against the current SceneGraph.
+ * Shared by both SSR/static SVG rendering and interactive Web Component hover restoration.
+ */
+export function resolveStepVisualSets(scene: SceneGraph): StepVisualSets {
+  const focusNodes = new Set<string>();
+  const focusEdges = new Set<string>();
+  const focusAnchors = new Set<string>();
+  const highlightNodes = new Set<string>();
+  const highlightEdges = new Set<string>();
+  const highlightAnchors = new Set<string>();
+
+  const step = scene.step;
+  if (!step || (step.focus.length === 0 && step.highlight.length === 0)) {
+    return {
+      hasFocus: false,
+      focusNodes,
+      focusEdges,
+      focusAnchors,
+      highlightNodes,
+      highlightEdges,
+      highlightAnchors,
+    };
+  }
+
+  const edgeById = new Map<string, SceneEdge>();
+  for (const e of scene.edges) edgeById.set(e.id, e);
+
+  const parentByNodeId = new Map<string, string>();
+  const allNodeIds = new Set<string>();
+  const walkNodes = (list: SceneNode[], parentId?: string) => {
+    for (const n of list) {
+      allNodeIds.add(n.id);
+      if (parentId) parentByNodeId.set(n.id, parentId);
+      if (n.children.length > 0) walkNodes(n.children, n.id);
+    }
+  };
+  walkNodes(scene.nodes);
+
+  const addAncestors = (nid: string, targetSet: Set<string>) => {
+    let cur = parentByNodeId.get(nid);
+    while (cur) {
+      targetSet.add(cur);
+      cur = parentByNodeId.get(cur);
+    }
+  };
+
+  const resolveList = (
+    targets: string[],
+    nodeSet: Set<string>,
+    edgeSet: Set<string>,
+    anchorSet: Set<string>,
+    includeOwnerForSubAnchor: boolean
+  ) => {
+    for (const raw of targets) {
+      const t = raw.trim();
+      if (!t) continue;
+      const edge = edgeById.get(t);
+      if (edge) {
+        edgeSet.add(edge.id);
+        if (includeOwnerForSubAnchor) {
+          nodeSet.add(edge.fromOwnerId);
+          nodeSet.add(edge.toOwnerId);
+          addAncestors(edge.fromOwnerId, nodeSet);
+          addAncestors(edge.toOwnerId, nodeSet);
+        }
+        continue;
+      }
+      if (allNodeIds.has(t)) {
+        nodeSet.add(t);
+        if (includeOwnerForSubAnchor) addAncestors(t, nodeSet);
+        continue;
+      }
+      const box = scene.anchorRegistry[t];
+      if (box) {
+        anchorSet.add(t);
+        if (includeOwnerForSubAnchor) {
+          const owner = box.ownerNodeId || t.split(".")[0];
+          if (allNodeIds.has(owner)) {
+            nodeSet.add(owner);
+            addAncestors(owner, nodeSet);
+          }
+        }
+        continue;
+      }
+      const ownerFallback = t.split("@")[0].split(".")[0].trim();
+      if (allNodeIds.has(ownerFallback)) {
+        anchorSet.add(t);
+        if (includeOwnerForSubAnchor) {
+          nodeSet.add(ownerFallback);
+          addAncestors(ownerFallback, nodeSet);
+        }
+      }
+    }
+  };
+
+  resolveList(step.focus, focusNodes, focusEdges, focusAnchors, true);
+  resolveList(step.highlight, highlightNodes, highlightEdges, highlightAnchors, false);
+
+  const hasFocus =
+    step.focus.length > 0 &&
+    (focusNodes.size > 0 || focusEdges.size > 0 || focusAnchors.size > 0);
+
+  return {
+    hasFocus,
+    focusNodes,
+    focusEdges,
+    focusAnchors,
+    highlightNodes,
+    highlightEdges,
+    highlightAnchors,
+  };
+}
+
 function renderSceneNodeTree(
   node: SceneNode,
   roughness: number,
   anchorRegistry: Record<string, BoundingBox>,
-  prefix: string
+  prefix: string,
+  visuals: StepVisualSets
 ): string {
   const decsSvg = node.decorations
     .map((dec, idx) =>
-      renderDecoration(dec, node.style.rough, node.id, idx, roughness, prefix)
+      renderDecoration(
+        dec,
+        node.style.rough,
+        node.id,
+        idx,
+        roughness,
+        prefix,
+        visuals.highlightAnchors,
+        visuals.focusAnchors
+      )
     )
     .join("");
 
   // Note: child.x and child.y are already converted to world coordinates in LayoutSolver
   const childrenSvg = node.children
     .map((child) =>
-      renderSceneNodeTree(child, roughness, anchorRegistry, prefix)
+      renderSceneNodeTree(child, roughness, anchorRegistry, prefix, visuals)
     )
     .join("");
 
-  const calloutLink = renderCalloutConnector(node, anchorRegistry);
+  let calloutLink = renderCalloutConnector(node, anchorRegistry);
+  if (calloutLink && visuals.hasFocus) {
+    const cCls = visuals.focusNodes.has(node.id) ? "is-active" : "is-dimmed";
+    calloutLink = calloutLink.replace(
+      'class="ai-ill-callout-link"',
+      `class="ai-ill-callout-link ${cCls}"`
+    );
+  }
+
+  const nodeClasses = ["ai-ill-node"];
+  if (visuals.hasFocus) {
+    nodeClasses.push(visuals.focusNodes.has(node.id) ? "is-active" : "is-dimmed");
+  }
+  if (visuals.highlightNodes.has(node.id)) {
+    nodeClasses.push("is-step-highlighted");
+  }
+  const nodeClassStr = nodeClasses.join(" ");
 
   const { style, shape } = node;
   const w = safeNum(node.width);
@@ -513,7 +706,7 @@ function renderSceneNodeTree(
       ? `<path d="${escapeAttr(generateRoughRectStrokePath(0, 0, w, h, node.id, roughness))}" fill="none" stroke="${stroke}" stroke-width="${strokeWidth}"${dashAttr} />`
       : `<rect x="0" y="0" width="${w}" height="${h}" rx="${r}" fill="none" stroke="${stroke}" stroke-width="${strokeWidth}"${dashAttr} />`;
 
-    return `${calloutLink}<g class="ai-ill-node" data-node-id="${escapeAttr(node.id)}" data-node-type="${escapeAttr(node.type)}" transform="translate(${nx.toFixed(1)}, ${ny.toFixed(1)})" opacity="${opacity}">
+    return `${calloutLink}<g class="${nodeClassStr}" data-node-id="${escapeAttr(node.id)}" data-node-type="${escapeAttr(node.type)}" transform="translate(${nx.toFixed(1)}, ${ny.toFixed(1)})" opacity="${opacity}">
     <clipPath id="${clipId}"><rect x="0" y="0" width="${w}" height="${h}" rx="${r}" /></clipPath>
     ${bgSvg}
     <g clip-path="url(#${clipId})">${decsSvg}</g>
@@ -523,7 +716,7 @@ function renderSceneNodeTree(
 
   const shapeSvg = renderNodeShape(node, roughness, prefix);
 
-  return `${calloutLink}<g class="ai-ill-node" data-node-id="${escapeAttr(node.id)}" data-node-type="${escapeAttr(node.type)}" transform="translate(${nx.toFixed(1)}, ${ny.toFixed(1)})" opacity="${opacity}">
+  return `${calloutLink}<g class="${nodeClassStr}" data-node-id="${escapeAttr(node.id)}" data-node-type="${escapeAttr(node.type)}" transform="translate(${nx.toFixed(1)}, ${ny.toFixed(1)})" opacity="${opacity}">
     ${shapeSvg}
     ${decsSvg}
   </g>${childrenSvg}`;
@@ -546,7 +739,12 @@ function buildTrimmedHaloPathD(edge: SceneEdge, safePathD: string): string | nul
   );
 }
 
-function renderEdge(edge: SceneEdge, scene: SceneGraph, prefix: string): string {
+function renderEdge(
+  edge: SceneEdge,
+  scene: SceneGraph,
+  prefix: string,
+  visuals: StepVisualSets
+): string {
   const safeTone = normalizeTone(edge.tone, "neutral");
   const safeEndMarker = sanitizeMarkerRef(edge.endMarker);
   const safeStartMarker = sanitizeMarkerRef(edge.startMarker);
@@ -631,7 +829,15 @@ function renderEdge(edge: SceneEdge, scene: SceneGraph, prefix: string): string 
     ? `<path class="ai-ill-edge-halo" d="${escapeAttr(haloD)}" fill="none" stroke="${haloColor}" stroke-width="${(strokeWidth + 3.0).toFixed(2)}" stroke-linecap="butt" stroke-linejoin="round" opacity="0.88" />`
     : "";
 
-  return `<g class="ai-ill-edge" data-edge-id="${escapeAttr(edge.id)}" data-from="${escapeAttr(edge.from)}" data-to="${escapeAttr(edge.to)}">
+  const edgeClasses = ["ai-ill-edge"];
+  if (visuals.hasFocus) {
+    edgeClasses.push(visuals.focusEdges.has(edge.id) ? "is-active" : "is-dimmed");
+  }
+  if (visuals.highlightEdges.has(edge.id)) {
+    edgeClasses.push("is-step-highlighted");
+  }
+
+  return `<g class="${edgeClasses.join(" ")}" data-edge-id="${escapeAttr(edge.id)}" data-from="${escapeAttr(edge.from)}" data-to="${escapeAttr(edge.to)}">
     <!-- Invisible wider hit target for easy hover -->
     <path d="${escapeAttr(safePathD)}" fill="none" stroke="transparent" stroke-width="14" />
     ${bridgeHaloSvg}
@@ -644,7 +850,8 @@ function renderEdge(edge: SceneEdge, scene: SceneGraph, prefix: string): string 
 function renderEdgeLabel(
   edge: SceneEdge,
   scene: SceneGraph,
-  prefix: string
+  prefix: string,
+  visuals: StepVisualSets
 ): string {
   if (!edge.label || !edge.labelBox) return "";
   const lb = edge.labelBox;
@@ -666,7 +873,15 @@ function renderEdgeLabel(
   const lbw = safeNum(lb.width);
   const lbh = safeNum(lb.height);
 
-  return `<g class="ai-ill-edge-label" data-edge-id="${escapeAttr(edge.id)}" data-from="${escapeAttr(edge.from)}" data-to="${escapeAttr(edge.to)}">
+  const lblClasses = ["ai-ill-edge-label"];
+  if (visuals.hasFocus) {
+    lblClasses.push(visuals.focusEdges.has(edge.id) ? "is-active" : "is-dimmed");
+  }
+  if (visuals.highlightEdges.has(edge.id)) {
+    lblClasses.push("is-step-highlighted");
+  }
+
+  return `<g class="${lblClasses.join(" ")}" data-edge-id="${escapeAttr(edge.id)}" data-from="${escapeAttr(edge.from)}" data-to="${escapeAttr(edge.to)}">
     <rect x="${lbx.toFixed(1)}" y="${lby.toFixed(1)}" width="${lbw.toFixed(1)}" height="${lbh.toFixed(1)}" rx="${labelRx}" fill="${labelFill}" stroke="${labelStroke}" stroke-width="1" filter="url(#${prefix}-shadow-sm)" />
     <text x="${(lbx + lbw / 2).toFixed(1)}" y="${(lby + lbh / 2 + 3.8).toFixed(1)}" fill="${textFill}" font-family="${escapeAttr(scene.theme.typography.fontSans)}" font-size="11px" font-weight="600" text-anchor="middle">${escapeXml(edge.label)}</text>
   </g>`;
@@ -759,8 +974,19 @@ export function renderSceneGraphToSvgString(
   const { theme, background } = scene;
   const width = Math.max(1, safeNum(scene.width, 320));
   const height = Math.max(1, safeNum(scene.height, 180));
+  const vb =
+    Array.isArray(scene.viewBox) && scene.viewBox.length === 4
+      ? [
+          safeNum(scene.viewBox[0], 0),
+          safeNum(scene.viewBox[1], 0),
+          Math.max(1, safeNum(scene.viewBox[2], width)),
+          Math.max(1, safeNum(scene.viewBox[3], height)),
+        ]
+      : [0, 0, width, height];
+  const [vbX, vbY, vbW, vbH] = vb;
   const rawPrefix = options.idPrefix ? sanitizeIdToken(options.idPrefix) : "";
   const prefix = rawPrefix || computeSceneIdPrefix(scene);
+  const visuals = resolveStepVisualSets(scene);
 
   const markersSvg = SEMANTIC_TONES.map((tone) => {
     const col = sanitizeColor(
@@ -795,17 +1021,17 @@ export function renderSceneGraphToSvgString(
       bgPatternDef = `<pattern id="${prefix}-bg-dots" x="0" y="0" width="20" height="20" patternUnits="userSpaceOnUse">
         <circle cx="2" cy="2" r="1.15" fill="${safeGridDot}" />
       </pattern>`;
-      bgRectSvg = `<rect width="${width}" height="${height}" rx="12" fill="${safeBg}" /><rect width="${width}" height="${height}" rx="12" fill="url(#${prefix}-bg-dots)" />`;
+      bgRectSvg = `<rect x="${vbX}" y="${vbY}" width="${vbW}" height="${vbH}" rx="12" fill="${safeBg}" /><rect x="${vbX}" y="${vbY}" width="${vbW}" height="${vbH}" rx="12" fill="url(#${prefix}-bg-dots)" />`;
     } else if (effectiveBg === "grid") {
       bgPatternDef = `<pattern id="${prefix}-bg-grid" x="0" y="0" width="24" height="24" patternUnits="userSpaceOnUse">
         <path d="M 24 0 L 0 0 0 24" fill="none" stroke="${safeGridDot}" stroke-width="${isBlueprint ? "0.9" : "0.75"}" />
       </pattern>`;
       const blueprintFrame = isBlueprint
-        ? `<rect x="8" y="8" width="${Math.max(0, width - 16)}" height="${Math.max(0, height - 16)}" fill="none" stroke="${safeGridDot}" stroke-width="1" stroke-dasharray="4 4" />`
+        ? `<rect x="${vbX + 8}" y="${vbY + 8}" width="${Math.max(0, vbW - 16)}" height="${Math.max(0, vbH - 16)}" fill="none" stroke="${safeGridDot}" stroke-width="1" stroke-dasharray="4 4" />`
         : "";
-      bgRectSvg = `<rect width="${width}" height="${height}" rx="${isBlueprint ? 4 : 12}" fill="${safeBg}" /><rect width="${width}" height="${height}" rx="${isBlueprint ? 4 : 12}" fill="url(#${prefix}-bg-grid)" />${blueprintFrame}`;
+      bgRectSvg = `<rect x="${vbX}" y="${vbY}" width="${vbW}" height="${vbH}" rx="${isBlueprint ? 4 : 12}" fill="${safeBg}" /><rect x="${vbX}" y="${vbY}" width="${vbW}" height="${vbH}" rx="${isBlueprint ? 4 : 12}" fill="url(#${prefix}-bg-grid)" />${blueprintFrame}`;
     } else if (effectiveBg === "surface") {
-      bgRectSvg = `<rect width="${width}" height="${height}" rx="12" fill="${safeSurface}" />`;
+      bgRectSvg = `<rect x="${vbX}" y="${vbY}" width="${vbW}" height="${vbH}" rx="12" fill="${safeSurface}" />`;
     }
   }
 
@@ -814,14 +1040,16 @@ export function renderSceneGraphToSvgString(
   const roughness = safeNum(theme.geometry.roughness, 1.25);
 
   const nodesSvg = scene.nodes
-    .map((n) => renderSceneNodeTree(n, roughness, scene.anchorRegistry, prefix))
+    .map((n) =>
+      renderSceneNodeTree(n, roughness, scene.anchorRegistry, prefix, visuals)
+    )
     .join("\n");
 
   const edgesSvg = scene.edges
-    .map((e) => renderEdge(e, scene, prefix))
+    .map((e) => renderEdge(e, scene, prefix, visuals))
     .join("\n");
   const edgeLabelsSvg = scene.edges
-    .map((e) => renderEdgeLabel(e, scene, prefix))
+    .map((e) => renderEdgeLabel(e, scene, prefix, visuals))
     .filter(Boolean)
     .join("\n");
 
@@ -829,9 +1057,14 @@ export function renderSceneGraphToSvgString(
     getTonePalette(theme, "primary").main,
     "#3b82f6"
   );
+  const highlightAccentColor = sanitizeColor(
+    getTonePalette(theme, "warning").main,
+    "#f59e0b"
+  );
   const ssrVarsCss = options.includeCssVarDefaults ? SSR_CSS_VAR_DEFAULTS : "";
+  const svgClasses = visuals.hasFocus ? "ai-ill-svg has-focus" : "ai-ill-svg";
 
-  return `<svg class="ai-ill-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" style="max-width: ${width}px; height: auto; display: block; margin: 0 auto;" role="img" aria-label="${escapeAttr(scene.title || "Technical Illustration")}">
+  return `<svg class="${svgClasses}" xmlns="http://www.w3.org/2000/svg" viewBox="${vbX} ${vbY} ${vbW} ${vbH}" width="100%" style="max-width: ${width}px; height: auto; display: block; margin: 0 auto;" role="img" aria-label="${escapeAttr(scene.title || "Technical Illustration")}">
   ${scene.title ? `<title>${escapeXml(scene.title)}</title>` : ""}
   <defs>
     ${markersSvg}
@@ -883,10 +1116,31 @@ export function renderSceneGraphToSvgString(
       stroke: ${activeSubAnchorColor};
       stroke-width: 1.5px;
     }
+    .ai-ill-node.is-step-highlighted {
+      filter: drop-shadow(0 0 6px ${highlightAccentColor});
+    }
+    .ai-ill-edge.is-step-highlighted .ai-ill-edge-path {
+      stroke-width: 3px;
+      filter: drop-shadow(0 0 4px ${highlightAccentColor});
+    }
+    .ai-ill-subanchor.is-step-highlighted {
+      stroke: ${highlightAccentColor};
+      stroke-width: 2px;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .ai-ill-edge-flow {
+        animation: none !important;
+      }
+      .ai-ill-node, .ai-ill-edge, .ai-ill-edge-label, .ai-ill-subanchor, .ai-ill-callout-link {
+        transition: none !important;
+      }
+    }
   </style>
   <g class="ai-ill-bg-layer">${bgRectSvg}</g>
+  <g class="ai-ill-ghost-layer" pointer-events="none"></g>
   <g class="ai-ill-nodes-layer">${nodesSvg}</g>
   <g class="ai-ill-edges-layer">${edgesSvg}</g>
   <g class="ai-ill-edge-labels-layer">${edgeLabelsSvg}</g>
+  <g class="ai-ill-effects-layer" pointer-events="none"></g>
 </svg>`;
 }
