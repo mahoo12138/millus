@@ -1,0 +1,167 @@
+{
+  "title": "缓存击穿防护链路 — 逐步演进与动态拓扑展示",
+  "canvas": {
+    "background": "grid",
+    "padding": 36,
+    "align": "center"
+  },
+  "playback": {
+    "transition": "morph",
+    "transitionDuration": 500,
+    "focusPersistence": "step",
+    "highlightPersistence": "step",
+    "poster": "last",
+    "stepDuration": 2600
+  },
+  "elements": [
+    {
+      "id": "client",
+      "type": "card",
+      "icon": "globe",
+      "title": "Browser / App",
+      "badge": "HTTPS",
+      "body": "并发请求热点商品详情",
+      "style": {
+        "tone": "primary",
+        "variant": "soft",
+        "elevation": "sm"
+      }
+    },
+    {
+      "id": "gateway",
+      "type": "card",
+      "icon": "shield",
+      "title": "API Gateway",
+      "badge": "SingleFlight",
+      "body": "合并相同 Key 的并发回源",
+      "enterAt": 1,
+      "place": {
+        "rightOf": "client",
+        "gap": 68,
+        "align": "center"
+      },
+      "style": {
+        "tone": "accent",
+        "variant": "soft",
+        "elevation": "sm"
+      }
+    },
+    {
+      "id": "redis",
+      "type": "card",
+      "icon": "zap",
+      "title": "Redis Cluster",
+      "badge": "L1 Cache",
+      "body": "热点 Key 过期 (Cache Miss)",
+      "enterAt": 2,
+      "place": {
+        "rightOf": "gateway",
+        "gap": 68,
+        "align": "start"
+      },
+      "style": {
+        "tone": "warning",
+        "variant": "soft",
+        "elevation": "sm"
+      }
+    },
+    {
+      "id": "pg",
+      "type": "cylinder",
+      "label": "PostgreSQL",
+      "sublabel": "Primary Read",
+      "enterAt": 3,
+      "place": {
+        "below": "redis",
+        "gap": 44,
+        "align": "center"
+      },
+      "style": {
+        "tone": "success",
+        "variant": "soft",
+        "elevation": "sm"
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from": "client@right",
+      "to": "gateway@left",
+      "label": "GET /sku/42",
+      "routing": "orthogonal",
+      "tone": "primary"
+    },
+    {
+      "from": "gateway@right",
+      "to": "redis@left",
+      "label": "GET sku:42",
+      "routing": "orthogonal",
+      "tone": "warning"
+    },
+    {
+      "from": "gateway@bottom",
+      "to": "pg@left",
+      "label": "仅放行 1 次 SQL",
+      "routing": "orthogonal",
+      "tone": "success"
+    }
+  ],
+  "steps": [
+    {
+      "id": "s_client",
+      "chapter": "1. 请求进入",
+      "caption": "大促流量瞬间涌入，数百个客户端同时请求同一个热点商品 /sku/42。"
+    },
+    {
+      "id": "s_gateway",
+      "chapter": "1. 请求进入",
+      "caption": "流量先进入 API Gateway，SingleFlight 按 Key 将并发请求归并为单次查询。",
+      "effects": [
+        { "travel": "client->gateway", "token": { "label": "×500 req", "tone": "primary" } }
+      ]
+    },
+    {
+      "id": "s_redis_miss",
+      "chapter": "2. 缓存未命中",
+      "caption": "网关先查 Redis 缓存：热点 Key 恰好过期，触发 Cache Miss！",
+      "focus": ["gateway", "redis", "gateway->redis"],
+      "focusPersistence": "persist",
+      "effects": [
+        { "travel": "gateway->redis", "token": { "label": "MISS", "tone": "warning" } },
+        { "pulse": "redis", "tone": "warning", "delay": 520 }
+      ]
+    },
+    {
+      "id": "s_db_fallback",
+      "chapter": "3. 受控回源",
+      "caption": "SingleFlight 仅放行 1 条回源 SQL 到 PostgreSQL，其余 499 个请求共享同一份结果。",
+      "focus": null,
+      "highlight": ["pg", "gateway->pg"],
+      "effects": [
+        { "travel": "gateway->pg", "token": { "label": "1 SQL", "tone": "success" } },
+        { "pulse": "pg", "tone": "success", "delay": 520 }
+      ]
+    },
+    {
+      "id": "s_warm",
+      "chapter": "4. 回写缓存",
+      "caption": "查询结果异步回写 Redis 并加随机 TTL 抖动，后续流量全部命中缓存！",
+      "update": {
+        "redis": {
+          "badge": "HIT · TTL 300s",
+          "body": "热点 Key 已重建，命中率 99.9%",
+          "style": { "tone": "success", "variant": "soft" }
+        },
+        "gateway->redis": {
+          "label": "SET + HIT",
+          "tone": "success",
+          "animation": { "type": "flow", "speed": "normal" }
+        }
+      },
+      "highlight": ["redis", "gateway->redis"],
+      "effects": [
+        { "travel": "gateway->redis", "token": { "label": "200 OK", "tone": "success" } }
+      ]
+    }
+  ]
+}

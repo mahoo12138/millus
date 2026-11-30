@@ -10,9 +10,19 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   compileIllustration,
+  compileSteppedIllustration,
+  computeStepDiff,
+  evaluateSpring,
+  evaluateTimingCurve,
+  getStepCount,
+  hasStepsSpec,
+  interpolatePolylinePathD,
   parseColorToRgb,
   parseIllustrationSpecText,
   normalizeLooseJson,
+  resolveConnectionIds,
+  resolvePosterStepIndex,
+  resolveStepSpec,
   validateIllustrationSpec,
   resolveThemeTokens,
   createSsrThemeTokens,
@@ -25,6 +35,11 @@ import {
   VALID_ELEMENT_TYPES,
   type IllustrationSpec,
 } from "../src/index.ts";
+import {
+  createTrace,
+  stepsFromCodeBlock,
+  stepsFromSequence,
+} from "../src/trace/index.ts";
 import {
   remarkAiIllustration,
   serializeSpecForHtmlScript,
@@ -1538,6 +1553,8 @@ describe("P0-1 & P1-4: Multi-entry dist artifacts and package exports", () => {
       "integrations/remark-plugin.d.ts",
       "schema/ai-prompt.js",
       "schema/ai-prompt.d.ts",
+      "trace/index.js",
+      "trace/index.d.ts",
     ];
     for (const rel of expectedFiles) {
       assert.ok(
@@ -1571,8 +1588,483 @@ describe("P0-1 & P1-4: Multi-entry dist artifacts and package exports", () => {
     // Dynamically import built ESM entrypoints to confirm exports work at runtime
     const remarkMod = await import(new URL("../dist/integrations/remark-plugin.js", import.meta.url).href);
     const promptMod = await import(new URL("../dist/schema/ai-prompt.js", import.meta.url).href);
+    const traceMod = await import(new URL("../dist/trace/index.js", import.meta.url).href);
     assert.equal(typeof remarkMod.remarkAiIllustration, "function");
     assert.equal(typeof promptMod.getIllustrationJsonSchema, "function");
     assert.equal(typeof promptMod.AI_ILLUSTRATION_SYSTEM_PROMPT, "string");
+    assert.equal(typeof traceMod.createTrace, "function");
+    assert.equal(typeof traceMod.stepsFromSequence, "function");
+    assert.equal(typeof traceMod.stepsFromCodeBlock, "function");
+  });
+});
+
+// ============================================================================
+// Step-by-Step Explainer, Magic Move, Array Primitive & Trace Verification Suite
+// ============================================================================
+
+describe("Step Explainer: Stable auto edge IDs, lifecycle, patches & persistence", () => {
+  it("generates deterministic endpoint-based auto edge IDs unaffected by insertions/removals", () => {
+    const baseConns = [
+      { from: "client@right", to: "api@left" },
+      { from: "api@right", to: "db@left" },
+      { from: "client@right:70%", to: "api@left:70%" },
+    ];
+    const idsA = resolveConnectionIds(baseConns);
+    assert.deepEqual(idsA, ["client->api", "api->db", "client->api#2"]);
+
+    // Inserting an unrelated edge at index 0 must NOT shift existing auto IDs
+    const withInserted = [
+      { from: "cdn@right", to: "client@left" },
+      ...baseConns,
+    ];
+    const idsB = resolveConnectionIds(withInserted);
+    assert.deepEqual(idsB, [
+      "cdn->client",
+      "client->api",
+      "api->db",
+      "client->api#2",
+    ]);
+
+    // Explicit edge IDs are preserved and never collided with by auto IDs
+    const withExplicit = [
+      { id: "client->api", from: "a@right", to: "b@left" },
+      { from: "client@right", to: "api@left" },
+    ];
+    const idsC = resolveConnectionIds(withExplicit);
+    assert.deepEqual(idsC, ["client->api", "client->api#2"]);
+  });
+
+  it("evaluates enterAt/exitAt so hidden elements occupy zero layout space and prunes dangling edges", () => {
+    const spec: IllustrationSpec = {
+      elements: [
+        { id: "a", type: "card", title: "A" },
+        { id: "b", type: "card", title: "B", enterAt: 1, exitAt: 3, place: { rightOf: "a", gap: 48 } },
+        { id: "c", type: "card", title: "C", enterAt: 2, place: { rightOf: "b", gap: 48 } },
+      ],
+      connections: [
+        { from: "a@right", to: "b@left" },
+        { from: "b@right", to: "c@left" },
+      ],
+    };
+
+    assert.equal(hasStepsSpec(spec), true);
+    assert.equal(getStepCount(spec), 4);
+
+    const s0 = resolveStepSpec(spec, 0);
+    assert.deepEqual(s0.spec.elements.map((e) => e.id), ["a"]);
+    assert.equal(s0.spec.connections?.length, 0);
+
+    const s1 = resolveStepSpec(spec, 1);
+    assert.deepEqual(s1.spec.elements.map((e) => e.id), ["a", "b"]);
+    assert.equal(s1.spec.connections?.length, 1);
+
+    const s2 = resolveStepSpec(spec, 2);
+    assert.deepEqual(s2.spec.elements.map((e) => e.id), ["a", "b", "c"]);
+    assert.equal(s2.spec.connections?.length, 2);
+
+    // At step 3, B exited -> only A & C remain, both edges involving B are pruned
+    const s3 = resolveStepSpec(spec, 3);
+    assert.deepEqual(s3.spec.elements.map((e) => e.id), ["a", "c"]);
+    assert.equal(s3.spec.connections?.length, 0);
+  });
+
+  it("applies cumulative add/remove/update patches including sub-anchors and auto edge IDs deterministically", () => {
+    const spec: IllustrationSpec = {
+      elements: [
+        {
+          id: "code1",
+          type: "code-block",
+          lang: "ts",
+          code: "const a = 1;\nconst b = 2;\nreturn a + b;",
+          highlightLines: [1],
+        },
+        {
+          id: "tbl1",
+          type: "table",
+          headers: ["Var", "Val"],
+          rows: [["a", "0"], ["b", "0"]],
+          place: { rightOf: "code1", gap: 48 },
+        },
+      ],
+      connections: [{ from: "code1.line_1@right", to: "tbl1.cell_0_1@left", label: "init" }],
+      steps: [
+        {
+          caption: "Step 1",
+          update: {
+            "tbl1.cell_0_1": { text: "1", tone: "success" },
+            "code1.line_2": { highlight: true },
+            "code1.line_1->tbl1.cell_0_1": { label: "a = 1", tone: "success" },
+          },
+        },
+        {
+          caption: "Step 2",
+          add: [
+            {
+              id: "sum_badge",
+              type: "badge",
+              text: "sum = 3",
+              place: { below: "tbl1", gap: 20 },
+            },
+          ],
+          update: {
+            "tbl1.cell_1_1": { text: "2", tone: "primary" },
+            "code1.line_1": { highlight: false },
+          },
+        },
+        {
+          caption: "Step 3",
+          remove: ["sum_badge"],
+        },
+      ],
+    };
+
+    const check = validateIllustrationSpec(spec);
+    assert.equal(check.valid, true, check.errors.join("\n"));
+
+    // Pure determinism: querying step 1 before and after step 2 returns identical output
+    const firstPass = resolveStepSpec(spec, 1);
+    resolveStepSpec(spec, 2);
+    const secondPass = resolveStepSpec(spec, 1);
+    assert.deepEqual(firstPass, secondPass);
+
+    const cb = firstPass.spec.elements[0] as { highlightLines?: number[] };
+    assert.deepEqual(cb.highlightLines, [2]);
+    const tbl = firstPass.spec.elements[1] as { rows: unknown[][] };
+    assert.deepEqual(tbl.rows[0][1], { text: "1", tone: "success" });
+    assert.deepEqual(tbl.rows[1][1], { text: "2", tone: "primary" });
+    assert.equal(firstPass.spec.connections?.[0].label, "a = 1");
+    assert.equal(firstPass.spec.elements.some((e) => e.id === "sum_badge"), true);
+
+    const step2 = resolveStepSpec(spec, 2);
+    assert.equal(step2.spec.elements.some((e) => e.id === "sum_badge"), false);
+  });
+
+  it("supports configurable focusPersistence and highlightPersistence at both spec and step levels", () => {
+    // 1. Default ("step") with per-step "persist" override & explicit null clear
+    const specA: IllustrationSpec = {
+      playback: { focusPersistence: "step", highlightPersistence: "persist" },
+      elements: [
+        { id: "n1", type: "card", title: "N1" },
+        { id: "n2", type: "card", title: "N2", place: { rightOf: "n1", gap: 40 } },
+      ],
+      steps: [
+        { focus: ["n1"], highlight: ["n1"] },
+        { caption: "focus resets (step default), highlight persists (global persist)" },
+        { focus: ["n2"], focusPersistence: "persist", highlight: [] },
+        { caption: "focus persists from step 2 override, highlight cleared" },
+        { focus: null },
+      ],
+    };
+
+    assert.deepEqual(resolveStepSpec(specA, 0).meta.focus, ["n1"]);
+    assert.deepEqual(resolveStepSpec(specA, 0).meta.highlight, ["n1"]);
+
+    assert.deepEqual(resolveStepSpec(specA, 1).meta.focus, []);
+    assert.deepEqual(resolveStepSpec(specA, 1).meta.highlight, ["n1"]);
+
+    assert.deepEqual(resolveStepSpec(specA, 2).meta.focus, ["n2"]);
+    assert.deepEqual(resolveStepSpec(specA, 2).meta.highlight, []);
+
+    assert.deepEqual(resolveStepSpec(specA, 3).meta.focus, ["n2"]);
+    assert.deepEqual(resolveStepSpec(specA, 4).meta.focus, []);
+  });
+});
+
+describe("Step Explainer: Fixed canvas, Array primitive, Magic Move diff & Timing", () => {
+  it("compiles all steps into identical fixed canvas dimensions with alignment & contain overflow", () => {
+    const spec: IllustrationSpec = {
+      canvas: { align: "center" },
+      elements: [
+        { id: "a", type: "card", title: "Stage A", body: "Short" },
+        { id: "b", type: "card", title: "Stage B", body: "Expanded stage", enterAt: 1, place: { rightOf: "a", gap: 60 } },
+        { id: "c", type: "card", title: "Stage C", body: "Final stage", enterAt: 2, place: { rightOf: "b", gap: 60 } },
+      ],
+      connections: [
+        { from: "a@right", to: "b@left" },
+        { from: "b@right", to: "c@left" },
+      ],
+    };
+
+    const compiled = compileSteppedIllustration(spec, lightTheme);
+    assert.equal(compiled.totalSteps, 3);
+    assert.equal(compiled.posterIndex, 2);
+
+    // Every step shares identical fixed outer canvas dimensions (Zero-CLS)
+    for (const sc of compiled.scenes) {
+      assert.equal(sc.width, compiled.width);
+      assert.equal(sc.height, compiled.height);
+      assert.deepEqual(sc.viewBox, [0, 0, compiled.width, compiled.height]);
+    }
+
+    // Center alignment shifts step 0's single node right compared to step 2's leftmost node
+    const aX0 = compiled.scenes[0].nodes.find((n) => n.id === "a")!.x;
+    const aX2 = compiled.scenes[2].nodes.find((n) => n.id === "a")!.x;
+    assert.ok(aX0 > aX2, `Expected step 0 node 'a' (${aX0}) to be centered right of step 2 (${aX2})`);
+
+    // Explicit small fixed canvas uses viewBox contain without changing outer width/height
+    const smallCanvasSpec: IllustrationSpec = {
+      ...spec,
+      canvas: { width: 300, height: 150, align: "center" },
+    };
+    const contained = compileSteppedIllustration(smallCanvasSpec, lightTheme);
+    assert.equal(contained.width, 300);
+    assert.equal(contained.height, 150);
+    assert.ok(contained.scenes[2].viewBox[2] > 300, "Overflowing step should expand viewBox proportionally");
+  });
+
+  it("renders horizontal and vertical array primitives with keyed sub-anchors, pointers, and morph diff", () => {
+    const spec: IllustrationSpec = {
+      elements: [
+        {
+          id: "stk",
+          type: "array",
+          title: "Monotonic Stack",
+          orientation: "vertical",
+          items: [
+            { key: "i1", value: "idx=1", label: "h=2" },
+            { key: "i2", value: "idx=2", label: "h=1", active: true, tone: "warning" },
+          ],
+          pointers: [{ name: "top", at: "i2", side: "right", tone: "accent" }],
+        },
+        {
+          id: "note",
+          type: "card",
+          title: "Top Element",
+          place: { rightOf: "stk", gap: 60 },
+        },
+      ],
+      connections: [{ from: "stk.item_i2@right", to: "note@left", label: "peek" }],
+      steps: [
+        { caption: "Before pop" },
+        {
+          caption: "Pop i2 and push i3",
+          update: {
+            stk: {
+              items: [
+                { key: "i3", value: "idx=3", label: "h=3", active: true, tone: "success" },
+                { key: "i1", value: "idx=1", label: "h=2" },
+              ],
+              pointers: [{ name: "top", at: "i3", side: "right", tone: "success" }],
+            },
+          },
+        },
+      ],
+    };
+
+    const compiled = compileSteppedIllustration(spec, lightTheme);
+    const s0 = compiled.scenes[0];
+    const s1 = compiled.scenes[1];
+
+    assert.ok(s0.anchorRegistry["stk.item_i1"], "Keyed array item anchor must be registered");
+    assert.ok(s0.anchorRegistry["stk.item_i2"], "Active array item anchor must be registered");
+    assert.equal(s0.edges.length, 1, "Connection from stk.item_i2@right must route");
+
+    const svg0 = renderSceneGraphToSvgString(s0);
+    assert.ok(svg0.includes('data-morph-id="stk.item_i1"'));
+    assert.ok(svg0.includes('data-morph-id="stk.ptr_top"'));
+
+    const diff = computeStepDiff(s0, s1);
+    assert.ok(
+      diff.enteringMorphParts.some((p) => p.morphId === "stk.item_i3"),
+      "New keyed item i3 must be detected as entering"
+    );
+    assert.ok(
+      diff.exitingMorphParts.some((p) => p.morphId === "stk.item_i2"),
+      "Popped keyed item i2 must be detected as exiting"
+    );
+    const movedI1 = diff.persistingMorphParts.find((p) => p.morphId === "stk.item_i1");
+    assert.ok(movedI1 && Math.abs(movedI1.dy) > 10, "Persisting keyed item i1 must move down when i3 is pushed on top");
+    const movedPtr = diff.persistingMorphParts.find((p) => p.morphId === "stk.ptr_top");
+    assert.ok(movedPtr && Math.abs(movedPtr.dy) > 10, "Pointer 'top' must glide to new top item");
+
+    // Spring & polyline interpolation sanity checks
+    assert.equal(evaluateSpring(0), 0);
+    assert.equal(evaluateSpring(1), 1);
+    assert.ok(evaluateTimingCurve(0.5, "spring") > 0.5);
+    assert.equal(
+      interpolatePolylinePathD([[0, 0], [100, 0]], [[0, 100], [100, 100]], 0.5),
+      "M 0.0 50.0 L 100.0 50.0"
+    );
+  });
+
+  it("validates and compiles both stepped showcase examples (leetcode_steps & request_steps) cleanly", () => {
+    for (const key of ["leetcode_steps", "request_steps"]) {
+      const spec = loadExampleSpec(key);
+      const check = validateIllustrationSpec(spec);
+      assert.equal(check.valid, true, `${key} validation failed: ${check.errors.join("; ")}`);
+      assert.equal(check.warnings.length, 0, `${key} unexpected warnings: ${check.warnings.join("; ")}`);
+
+      const desktop = compileSteppedIllustration(spec, lightTheme, { compactViewport: false });
+      const compact = compileSteppedIllustration(spec, lightTheme, { compactViewport: true });
+      assert.ok(desktop.totalSteps >= 5, `${key} should have >= 5 steps`);
+      assert.equal(desktop.totalSteps, compact.totalSteps);
+
+      for (const sc of desktop.scenes) {
+        assert.equal(sc.width, desktop.width);
+        assert.equal(sc.height, desktop.height);
+        const svg = renderSceneGraphToSvgString(sc);
+        assert.ok(svg.startsWith("<svg") && svg.endsWith("</svg>"));
+      }
+    }
+  });
+
+  it("emits SSR poster SVG, accessible storyboard, and exact Zero-CLS dimensions in Remark HTML & MDX modes", () => {
+    const spec = loadExampleSpec("request_steps");
+    const htmlTree: MdastNode = {
+      type: "root",
+      children: [{ type: "code", lang: "illustration", value: JSON.stringify(spec) }],
+    };
+    remarkAiIllustration({ defaultPreset: "clean", storyboard: true })(htmlTree);
+    const html = htmlTree.children![0].value || "";
+
+    assert.ok(html.includes('class="ai-ill-storyboard"'), "Stepped SSR HTML must include accessible storyboard");
+    assert.ok(html.includes("<ol>"), "Storyboard must contain ordered step captions");
+    assert.ok(html.includes("热点 Key 已重建"), "Default 'last' poster must render final step content");
+
+    const wMatch = html.match(/data-ssr-width="(\d+)"/);
+    const hMatch = html.match(/data-ssr-height="(\d+)"/);
+    assert.ok(wMatch && hMatch);
+
+    const headlessCompiled = compileSteppedIllustration(
+      spec,
+      lightTheme,
+      { compactViewport: false },
+      new TextMeasurer({ forceHeadless: true })
+    );
+    assert.equal(Number(wMatch![1]), headlessCompiled.width);
+    assert.equal(Number(hMatch![1]), headlessCompiled.height);
+
+    // Poster override "first" renders step 0 inside the SSR SVG (only client card, not rebuilt Redis)
+    const firstPosterTree: MdastNode = {
+      type: "root",
+      children: [{ type: "code", lang: "illustration", value: JSON.stringify(spec) }],
+    };
+    remarkAiIllustration({ poster: "first" })(firstPosterTree);
+    assert.equal(resolvePosterStepIndex(spec, headlessCompiled.totalSteps, "first"), 0);
+    const firstHtml = firstPosterTree.children![0].value || "";
+    const firstSvgMatch = firstHtml.match(/<svg[\s\S]*?<\/svg>/);
+    assert.ok(firstSvgMatch, "SSR output must include inline SVG");
+    assert.ok(
+      !firstSvgMatch![0].includes("热点 Key 已重建"),
+      "First-step poster SVG must not contain step-4 updated text"
+    );
+
+    // MDX mode emits both fallback SVG and storyboard nodes
+    const mdxTree: MdastNode = {
+      type: "root",
+      children: [{ type: "code", lang: "illustration", value: JSON.stringify(spec) }],
+    };
+    remarkAiIllustration({ mode: "mdx", storyboard: true })(mdxTree);
+    assert.equal(mdxTree.children![0].type, "mdxJsxFlowElement");
+    assert.equal(mdxTree.children![0].children?.length, 2);
+  });
+
+  it("records real algorithm execution with millus/trace (createTrace, stepsFromSequence, stepsFromCodeBlock)", () => {
+    const heights = [2, 0, 2];
+    const baseSpec: IllustrationSpec = {
+      title: "Trace Generated Rain Water",
+      elements: [
+        {
+          id: "stk",
+          type: "array",
+          orientation: "vertical",
+          items: [],
+        },
+        {
+          id: "ans",
+          type: "badge",
+          text: "ans = 0",
+          place: { rightOf: "stk", gap: 40 },
+        },
+      ],
+    };
+
+    const trace = createTrace(baseSpec, { transition: "morph", poster: "last" });
+    const stk: number[] = [];
+    let ans = 0;
+    for (let i = 0; i < heights.length; i++) {
+      while (stk.length && heights[i] > heights[stk[stk.length - 1]]) {
+        const bot = stk.pop()!;
+        if (!stk.length) break;
+        const left = stk[stk.length - 1];
+        ans += (i - left - 1) * (Math.min(heights[left], heights[i]) - heights[bot]);
+        trace.step(`Pop idx=${bot}, ans=${ans}`, (s) => {
+          s.update("stk", {
+            items: stk.map((k) => ({ key: `i${k}`, value: String(k) })),
+          })
+            .update("ans", { text: `ans = ${ans}` })
+            .pulse("ans", { tone: "success" });
+        });
+      }
+      stk.push(i);
+      trace.step(`Push idx=${i}`, (s) => {
+        s.update("stk", {
+          items: stk.map((k) => ({ key: `i${k}`, value: String(k) })),
+        });
+      });
+    }
+
+    const emitted = trace.toSpec();
+    const check = validateIllustrationSpec(emitted);
+    assert.equal(check.valid, true, check.errors.join("\n"));
+    assert.equal(emitted.steps?.length, 4);
+    const compiled = compileSteppedIllustration(emitted, lightTheme);
+    assert.equal(compiled.totalSteps, 4);
+
+    // stepsFromSequence & stepsFromCodeBlock helpers
+    const protoSpec = loadExampleSpec("protocol");
+    const seqStepped = stepsFromSequence(protoSpec, "raft_seq");
+    assert.ok((seqStepped.steps?.length || 0) >= 2);
+    assert.equal(validateIllustrationSpec(seqStepped).valid, true);
+
+    const codeStepped = stepsFromCodeBlock(sampleSpec, "mdx_source");
+    assert.equal(codeStepped.steps?.length, 3);
+    assert.equal(validateIllustrationSpec(codeStepped).valid, true);
+  });
+
+  it("compiles a 20-step x 30-node stepped illustration within performance budget", () => {
+    const elements: IllustrationSpec["elements"] = [];
+    const connections: NonNullable<IllustrationSpec["connections"]> = [];
+    for (let i = 0; i < 30; i++) {
+      elements.push({
+        id: `n_${i}`,
+        type: "rect",
+        label: `Node ${i}`,
+        x: (i % 6) * 140,
+        y: Math.floor(i / 6) * 90,
+        width: 110,
+        height: 44,
+        enterAt: Math.floor(i / 2),
+      });
+      if (i > 0) {
+        connections.push({
+          from: `n_${i - 1}@right`,
+          to: `n_${i}@left`,
+          routing: "straight",
+        });
+      }
+    }
+    const steps: NonNullable<IllustrationSpec["steps"]> = [];
+    for (let s = 0; s < 20; s++) {
+      steps.push({
+        id: `step_${s}`,
+        caption: `Step ${s + 1}`,
+        update: {
+          [`n_${s % 15}`]: { label: `Node ${s % 15} (v${s})` },
+        },
+        focus: [`n_${s % 15}`],
+      });
+    }
+
+    const perfSpec: IllustrationSpec = { elements, connections, steps };
+    const t0 = performance.now();
+    const compiled = compileSteppedIllustration(perfSpec, lightTheme);
+    const elapsedMs = performance.now() - t0;
+
+    assert.equal(compiled.totalSteps, 20);
+    assert.ok(
+      elapsedMs < 500,
+      `20-step x 30-node stepped compilation took ${elapsedMs.toFixed(1)}ms (budget < 500ms)`
+    );
   });
 });

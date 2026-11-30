@@ -1,0 +1,303 @@
+{
+  "title": "LeetCode 42. 接雨水 — 单调递减栈逐步演进图解",
+  "canvas": {
+    "background": "dots",
+    "padding": 32,
+    "align": "center"
+  },
+  "playback": {
+    "transition": "morph",
+    "transitionDuration": 520,
+    "focusPersistence": "step",
+    "highlightPersistence": "step",
+    "poster": "last",
+    "stepDuration": 2800
+  },
+  "elements": [
+    {
+      "id": "heights",
+      "type": "array",
+      "title": "输入柱高数组 height[]",
+      "orientation": "horizontal",
+      "showIndex": true,
+      "items": [
+        { "key": "h0", "value": "0", "label": "h=0" },
+        { "key": "h1", "value": "2", "label": "h=2" },
+        { "key": "h2", "value": "1", "label": "h=1" },
+        { "key": "h3", "value": "0", "label": "h=0" },
+        { "key": "h4", "value": "3", "label": "h=3" },
+        { "key": "h5", "value": "1", "label": "h=1" }
+      ],
+      "pointers": [
+        { "name": "i", "at": "h0", "side": "bottom", "tone": "primary" }
+      ],
+      "style": {
+        "tone": "primary",
+        "elevation": "sm"
+      }
+    },
+    {
+      "id": "water_badge",
+      "type": "badge",
+      "text": "累计接雨水 ans = 0",
+      "icon": "activity",
+      "place": {
+        "rightOf": "heights",
+        "gap": 32,
+        "align": "center"
+      },
+      "style": {
+        "tone": "info",
+        "variant": "soft"
+      }
+    },
+    {
+      "id": "trap_code",
+      "type": "code-block",
+      "title": "trap_rain_water.ts — O(n) 单调栈",
+      "lang": "ts",
+      "highlightLines": [1],
+      "code": "for (let i = 0; i < h.length; i++) {\n  while (stk.length && h[i] > h[stk.at(-1)!]) {\n    const bot = stk.pop()!;\n    if (!stk.length) break;\n    const left = stk.at(-1)!;\n    const w = i - left - 1;\n    const dh = Math.min(h[left], h[i]) - h[bot];\n    ans += w * dh;\n  }\n  stk.push(i);\n}",
+      "place": {
+        "below": "heights",
+        "gap": 36,
+        "align": "start"
+      },
+      "style": {
+        "tone": "primary",
+        "elevation": "sm"
+      }
+    },
+    {
+      "id": "mono_stk",
+      "type": "array",
+      "title": "单调递减栈 stk (存下标)",
+      "orientation": "vertical",
+      "showIndex": false,
+      "emptyText": "(栈空)",
+      "items": [],
+      "pointers": [],
+      "place": {
+        "rightOf": "trap_code",
+        "gap": 56,
+        "align": "start"
+      },
+      "style": {
+        "tone": "accent",
+        "elevation": "sm"
+      }
+    },
+    {
+      "id": "trace_table",
+      "type": "table",
+      "title": "按层蓄水结算记录",
+      "enterAt": 3,
+      "headers": ["轮次", "谷底 bot", "左墙 left", "宽 w × 深 dh", "新增水量"],
+      "rows": [
+        ["第 1 轮", "idx=3 (h=0)", "idx=2 (h=1)", "1 × 1", { "text": "+1", "tone": "success" }]
+      ],
+      "place": {
+        "below": "mono_stk",
+        "gap": 28,
+        "align": "start"
+      },
+      "style": {
+        "tone": "success",
+        "variant": "outlined"
+      }
+    }
+  ],
+  "connections": [
+    {
+      "id": "e_scan_stk",
+      "from": "trap_code.line_10@right",
+      "to": "mono_stk@left",
+      "label": "push(i)",
+      "routing": "orthogonal",
+      "tone": "accent"
+    },
+    {
+      "id": "e_pop_calc",
+      "from": "trap_code.line_8@right",
+      "to": "trace_table@left",
+      "label": "累加 w × dh",
+      "routing": "orthogonal",
+      "tone": "success",
+      "enterAt": 3
+    }
+  ],
+  "steps": [
+    {
+      "id": "init",
+      "chapter": "单调入栈",
+      "caption": "初始扫描 i=0 (h=0)，栈为空，直接将下标 0 压入单调栈。",
+      "update": {
+        "heights": {
+          "items": [
+            { "key": "h0", "value": "0", "label": "h=0", "tone": "primary", "active": true },
+            { "key": "h1", "value": "2", "label": "h=2" },
+            { "key": "h2", "value": "1", "label": "h=1" },
+            { "key": "h3", "value": "0", "label": "h=0" },
+            { "key": "h4", "value": "3", "label": "h=3" },
+            { "key": "h5", "value": "1", "label": "h=1" }
+          ],
+          "pointers": [{ "name": "i", "at": "h0", "side": "bottom", "tone": "primary" }]
+        },
+        "trap_code": { "highlightLines": [10] },
+        "mono_stk": {
+          "items": [{ "key": "i0", "value": "idx=0", "label": "h=0", "tone": "primary", "active": true }],
+          "pointers": [{ "name": "top", "at": "i0", "side": "right", "tone": "accent" }]
+        }
+      },
+      "highlight": ["trap_code.line_10", "mono_stk.item_i0"],
+      "effects": [{ "travel": "e_scan_stk", "token": { "label": "i=0", "tone": "primary" } }]
+    },
+    {
+      "id": "push_decreasing",
+      "chapter": "单调入栈",
+      "caption": "i=1 弹出无左墙的 idx=0 后入栈；接着 i=2(h=1)、i=3(h=0) 严格递减，依次压栈形成凹槽。",
+      "update": {
+        "heights": {
+          "items": [
+            { "key": "h0", "value": "0", "label": "h=0", "dimmed": true },
+            { "key": "h1", "value": "2", "label": "h=2", "tone": "accent" },
+            { "key": "h2", "value": "1", "label": "h=1", "tone": "accent" },
+            { "key": "h3", "value": "0", "label": "h=0", "tone": "primary", "active": true },
+            { "key": "h4", "value": "3", "label": "h=3" },
+            { "key": "h5", "value": "1", "label": "h=1" }
+          ],
+          "pointers": [{ "name": "i", "at": "h3", "side": "bottom", "tone": "primary" }]
+        },
+        "trap_code": { "highlightLines": [10] },
+        "mono_stk": {
+          "items": [
+            { "key": "i3", "value": "idx=3", "label": "h=0", "tone": "primary", "active": true },
+            { "key": "i2", "value": "idx=2", "label": "h=1", "tone": "accent" },
+            { "key": "i1", "value": "idx=1", "label": "h=2", "tone": "accent" }
+          ],
+          "pointers": [{ "name": "top", "at": "i3", "side": "right", "tone": "accent" }]
+        }
+      },
+      "effects": [{ "travel": "e_scan_stk", "token": { "label": "i=3", "tone": "accent" } }]
+    },
+    {
+      "id": "hit_right_wall",
+      "chapter": "遇到右墙",
+      "caption": "指针右移到 i=4 (h=3)！h[4] > 栈顶 h[3]=0，打破单调递减，触发 while 弹栈循环。",
+      "update": {
+        "heights": {
+          "items": [
+            { "key": "h0", "value": "0", "label": "h=0", "dimmed": true },
+            { "key": "h1", "value": "2", "label": "h=2", "tone": "accent" },
+            { "key": "h2", "value": "1", "label": "h=1", "tone": "accent" },
+            { "key": "h3", "value": "0", "label": "h=0", "tone": "warning" },
+            { "key": "h4", "value": "3", "label": "h=3", "tone": "danger", "active": true },
+            { "key": "h5", "value": "1", "label": "h=1" }
+          ],
+          "pointers": [{ "name": "i", "at": "h4", "side": "bottom", "tone": "danger" }]
+        },
+        "trap_code": { "highlightLines": [2] },
+        "mono_stk": {
+          "items": [
+            { "key": "i3", "value": "idx=3", "label": "h=0", "tone": "warning", "active": true },
+            { "key": "i2", "value": "idx=2", "label": "h=1", "tone": "accent" },
+            { "key": "i1", "value": "idx=1", "label": "h=2", "tone": "accent" }
+          ],
+          "pointers": [{ "name": "top", "at": "i3", "side": "right", "tone": "warning" }]
+        }
+      },
+      "focus": ["heights", "trap_code.line_2", "mono_stk"],
+      "effects": [{ "pulse": "heights.item_h4", "tone": "danger" }]
+    },
+    {
+      "id": "pop_round_1",
+      "chapter": "按层结算",
+      "caption": "第 1 轮弹栈：弹出谷底 bot=3(h=0)，新栈顶 left=2(h=1)，宽 w=1 × 水深 dh=1 → 蓄水 +1！",
+      "update": {
+        "trap_code": { "highlightLines": [3, 5, 6, 7, 8] },
+        "mono_stk": {
+          "items": [
+            { "key": "i2", "value": "idx=2", "label": "h=1", "tone": "warning", "active": true },
+            { "key": "i1", "value": "idx=1", "label": "h=2", "tone": "accent" }
+          ],
+          "pointers": [{ "name": "top", "at": "i2", "side": "right", "tone": "warning" }]
+        },
+        "water_badge": {
+          "text": "累计接雨水 ans = 1",
+          "style": { "tone": "success", "variant": "soft" }
+        }
+      },
+      "highlight": ["trace_table.cell_0_4", "water_badge"],
+      "effects": [
+        { "travel": "e_pop_calc", "token": { "label": "+1", "tone": "success" } },
+        { "pulse": "water_badge", "tone": "success", "delay": 450 }
+      ]
+    },
+    {
+      "id": "pop_round_2",
+      "chapter": "按层结算",
+      "caption": "第 2 轮弹栈：h[4]=3 仍大于栈顶 h[2]=1！弹出 bot=2，左墙 left=1(h=2)，宽 w=2 × 水深 dh=1 → 再蓄水 +2！",
+      "update": {
+        "trap_code": { "highlightLines": [3, 5, 6, 7, 8] },
+        "mono_stk": {
+          "items": [
+            { "key": "i1", "value": "idx=1", "label": "h=2", "tone": "warning", "active": true }
+          ],
+          "pointers": [{ "name": "top", "at": "i1", "side": "right", "tone": "warning" }]
+        },
+        "trace_table": {
+          "rows": [
+            ["第 1 轮", "idx=3 (h=0)", "idx=2 (h=1)", "1 × 1", { "text": "+1", "tone": "success" }],
+            ["第 2 轮", "idx=2 (h=1)", "idx=1 (h=2)", "2 × 1", { "text": "+2 (累计 3)", "tone": "success" }]
+          ]
+        },
+        "water_badge": {
+          "text": "累计接雨水 ans = 3",
+          "style": { "tone": "success", "variant": "filled" }
+        }
+      },
+      "highlight": ["trace_table.cell_1_4", "water_badge"],
+      "effects": [
+        { "travel": "e_pop_calc", "token": { "label": "+2", "tone": "success" } },
+        { "pulse": "water_badge", "tone": "success", "delay": 450 }
+      ]
+    },
+    {
+      "id": "push_wall_finish",
+      "chapter": "收敛入栈",
+      "caption": "弹出 idx=1 后栈空（无左挡板，break），将新高墙 i=4(h=3) 压入栈底，继续向右扫描。",
+      "update": {
+        "heights": {
+          "items": [
+            { "key": "h0", "value": "0", "label": "h=0", "dimmed": true },
+            { "key": "h1", "value": "2", "label": "h=2", "dimmed": true },
+            { "key": "h2", "value": "1", "label": "h=1", "dimmed": true },
+            { "key": "h3", "value": "0", "label": "h=0", "dimmed": true },
+            { "key": "h4", "value": "3", "label": "h=3", "tone": "success", "active": true },
+            { "key": "h5", "value": "1", "label": "h=1" }
+          ],
+          "pointers": [{ "name": "i", "at": "h5", "side": "bottom", "tone": "primary" }]
+        },
+        "trap_code": { "highlightLines": [4, 10] },
+        "mono_stk": {
+          "items": [
+            { "key": "i5", "value": "idx=5", "label": "h=1", "tone": "primary" },
+            { "key": "i4", "value": "idx=4", "label": "h=3", "tone": "success", "active": true }
+          ],
+          "pointers": [{ "name": "top", "at": "i5", "side": "right", "tone": "primary" }]
+        }
+      },
+      "add": [
+        {
+          "id": "summary_callout",
+          "type": "callout",
+          "text": "每个下标最多入栈 1 次、出栈 1 次，总时间复杂度严格 O(n)！",
+          "target": "mono_stk",
+          "side": "top",
+          "style": { "tone": "success" }
+        }
+      ],
+      "effects": [{ "pulse": "summary_callout", "tone": "success" }]
+    }
+  ]
+}
