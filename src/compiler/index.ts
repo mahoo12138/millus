@@ -76,6 +76,20 @@ function translateEdges(edges: SceneEdge[], dx: number, dy: number): void {
   }
 }
 
+/**
+ * Translates all geometry in a compiled SceneGraph (nodes, anchors, edges) by (dx, dy) in place.
+ */
+export function translateSceneGraph(
+  scene: SceneGraph,
+  dx: number,
+  dy: number
+): void {
+  if (dx === 0 && dy === 0) return;
+  translateNodeTree(scene.nodes, dx, dy);
+  translateAnchorRegistry(scene.anchorRegistry, dx, dy);
+  translateEdges(scene.edges, dx, dy);
+}
+
 function measureEdgesEnvelope(edges: SceneEdge[]): {
   minX: number;
   minY: number;

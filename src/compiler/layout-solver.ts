@@ -12,6 +12,8 @@ import {
   coerceFiniteNumber,
   sanitizeSvgPathD,
   VALID_CALLOUT_SIDES,
+  type ArrayElementSpec,
+  type ArrayItemSpec,
   type BadgeElementSpec,
   type BitfieldElementSpec,
   type BoundingBox,
@@ -511,6 +513,9 @@ export class HybridLayoutSolver {
       case "sequence":
         node = this.buildSequenceNode(spec);
         break;
+      case "array":
+        node = this.buildArrayNode(spec);
+        break;
       case "rect":
       case "circle":
       case "ellipse":
@@ -566,7 +571,12 @@ export class HybridLayoutSolver {
           reqW = Math.max(reqW, Math.ceil(d.x + tw + rightPad));
         }
         reqH = Math.max(reqH, Math.ceil(d.y + bottomPad));
-      } else if (d.kind === "rect" || d.kind === "table-cell" || d.kind === "code-line") {
+      } else if (
+        d.kind === "rect" ||
+        d.kind === "table-cell" ||
+        d.kind === "code-line" ||
+        d.kind === "group"
+      ) {
         reqW = Math.max(reqW, Math.ceil(d.x + (d.width || 0)));
         reqH = Math.max(reqH, Math.ceil(d.y + (d.height || 0)));
       } else if (d.kind === "line") {
@@ -2577,6 +2587,708 @@ export class HybridLayoutSolver {
     return {
       id,
       type: "sequence",
+      x: spec.x ?? 0,
+      y: spec.y ?? 0,
+      width,
+      height,
+      style,
+      shape: "rect",
+      decorations,
+      subAnchors,
+      children: [],
+    };
+  }
+
+  private buildArrayNode(spec: ArrayElementSpec): SceneNode {
+    const id = spec.id || this.nextId("array");
+    const style = resolveNodeStyle(spec.style, this.theme, "outlined", "primary");
+    const orientation = spec.orientation === "vertical" ? "vertical" : "horizontal";
+    const showIndex = spec.showIndex !== false;
+    const fontSans = this.theme.typography.fontSans;
+    const fontMono = this.theme.typography.fontMono;
+    const tonePalette = getTonePalette(this.theme, style.tone);
+
+    const rawItems = Array.isArray(spec.items) ? spec.items : [];
+    const items: ArrayItemSpec[] = rawItems.map((it, idx) => {
+      if (typeof it === "string") {
+        return { key: String(idx), value: it };
+      }
+      return {
+        key:
+          typeof it.key === "string" && it.key.trim()
+            ? it.key.trim()
+            : String(idx),
+        value: String(it.value ?? ""),
+        label: it.label !== undefined ? String(it.label) : undefined,
+        tone: it.tone,
+        active: Boolean(it.active),
+        dimmed: Boolean(it.dimmed),
+      };
+    });
+
+    const pointers = Array.isArray(spec.pointers) ? spec.pointers : [];
+    const resolvePointerIndex = (at: string | number): number => {
+      if (typeof at === "number") {
+        return at >= 0 && at < items.length ? at : -1;
+      }
+      const keyStr = String(at);
+      const byKey = items.findIndex((it) => it.key === keyStr);
+      if (byKey >= 0) return byKey;
+      const asNum = Number(keyStr);
+      if (Number.isInteger(asNum) && asNum >= 0 && asNum < items.length) {
+        return asNum;
+      }
+      return -1;
+    };
+
+    const padX = 14;
+    const padY = 12;
+    const titleBarHeight = spec.title ? 30 : 0;
+    const cellGap = 6;
+    const decorations: PrimitiveDecoration[] = [];
+    const subAnchors: SubAnchorRenderItem[] = [];
+
+    if (orientation === "horizontal") {
+      const hasSubLabel = items.some((it) => Boolean(it.label));
+      const cellH = hasSubLabel ? 46 : 36;
+      const indexLaneH = showIndex ? 16 : 0;
+
+      const topPtrs = pointers.filter(
+        (p) => (p.side || "bottom") === "top" && resolvePointerIndex(p.at) >= 0
+      );
+      const bottomPtrs = pointers.filter(
+        (p) => (p.side || "bottom") !== "top" && resolvePointerIndex(p.at) >= 0
+      );
+      const topPtrLaneH = topPtrs.length > 0 ? 32 : 0;
+      const bottomPtrLaneH = bottomPtrs.length > 0 ? 32 : 0;
+
+      const cellWidths = items.map((it) => {
+        const vw = this.measurer.measureLineWidth(it.value, 12.5, fontMono, 600);
+        const lw = it.label
+          ? this.measurer.measureLineWidth(it.label, 9.5, fontSans, 500)
+          : 0;
+        return Math.max(46, Math.ceil(Math.max(vw, lw) + 20));
+      });
+
+      const emptyLabel = spec.emptyText || "(empty)";
+      const emptyW = Math.max(
+        110,
+        Math.ceil(this.measurer.measureLineWidth(emptyLabel, 11.5, fontMono, 500) + 28)
+      );
+      const cellsTotalW =
+        items.length > 0
+          ? cellWidths.reduce((s, w) => s + w, 0) +
+            Math.max(0, items.length - 1) * cellGap
+          : emptyW;
+      const titleW = spec.title
+        ? this.measurer.measureLineWidth(spec.title, 12, fontSans, 600) + padX * 2 + 12
+        : 0;
+
+      const autoW = Math.max(140, cellsTotalW + padX * 2, Math.ceil(titleW));
+      const width = typeof spec.width === "number" ? spec.width : autoW;
+      const autoH =
+        titleBarHeight +
+        padY +
+        topPtrLaneH +
+        indexLaneH +
+        cellH +
+        bottomPtrLaneH +
+        padY;
+      const height = typeof spec.height === "number" ? spec.height : autoH;
+
+      if (spec.title) {
+        decorations.push({
+          kind: "rect",
+          x: 0,
+          y: 0,
+          width,
+          height: titleBarHeight,
+          rx: 0,
+          fill: tonePalette.softBg,
+        });
+        decorations.push({
+          kind: "text",
+          x: padX,
+          y: titleBarHeight / 2 + 4,
+          text: spec.title,
+          fontFamily: fontSans,
+          fontSize: 12,
+          fontWeight: 600,
+          textColor: style.textColor,
+        });
+        decorations.push({
+          kind: "line",
+          x: 0,
+          y: titleBarHeight,
+          x2: width,
+          y2: titleBarHeight,
+          stroke: style.stroke,
+          strokeWidth: 1,
+        });
+      }
+
+      const cellsStartX = padX + Math.max(0, Math.floor((width - padX * 2 - cellsTotalW) / 2));
+      const cellsY = titleBarHeight + padY + topPtrLaneH + indexLaneH;
+      const cellBoxes: Array<{ x: number; y: number; w: number; h: number }> = [];
+
+      if (items.length === 0) {
+        decorations.push({
+          kind: "rect",
+          x: cellsStartX,
+          y: cellsY,
+          width: emptyW,
+          height: cellH,
+          rx: 6,
+          fill: this.theme.colors.surface,
+          stroke: this.theme.colors.border,
+          strokeWidth: 1,
+          strokeDasharray: "4 3",
+        });
+        decorations.push({
+          kind: "text",
+          x: cellsStartX + emptyW / 2,
+          y: cellsY + cellH / 2 + 4,
+          text: emptyLabel,
+          fontFamily: fontMono,
+          fontSize: 11,
+          textColor: style.mutedTextColor,
+          textAnchor: "middle",
+        });
+      } else {
+        let curX = cellsStartX;
+        items.forEach((it, idx) => {
+          const cw = cellWidths[idx];
+          const itemTone = normalizeTone(it.tone, style.tone);
+          const itemPal = getTonePalette(this.theme, itemTone);
+          const anchorId = `${id}.item_${it.key}`;
+          const isTinted = Boolean(it.tone || it.active);
+
+          cellBoxes.push({ x: curX, y: cellsY, w: cw, h: cellH });
+          subAnchors.push({
+            anchorId,
+            x: curX,
+            y: cellsY,
+            width: cw,
+            height: cellH,
+            highlight: Boolean(it.active),
+            tone: itemTone,
+          });
+
+          if (showIndex) {
+            decorations.push({
+              kind: "text",
+              x: curX + cw / 2,
+              y: cellsY - 5,
+              text: String(idx),
+              fontFamily: fontMono,
+              fontSize: 9.5,
+              textColor: style.mutedTextColor,
+              textAnchor: "middle",
+            });
+          }
+
+          const cellChildren: PrimitiveDecoration[] = [
+            {
+              kind: "table-cell",
+              anchorId,
+              x: 0,
+              y: 0,
+              width: cw,
+              height: cellH,
+              rx: 6,
+              fill: isTinted ? itemPal.softBg : this.theme.colors.surface,
+              stroke: it.active
+                ? itemPal.main
+                : isTinted
+                ? itemPal.softBorder
+                : this.theme.colors.border,
+              strokeWidth: it.active ? 2 : 1.2,
+            },
+            {
+              kind: "text",
+              x: cw / 2,
+              y: it.label ? 19 : cellH / 2 + 4.5,
+              text: it.value,
+              fontFamily: fontMono,
+              fontSize: 12.5,
+              fontWeight: it.active ? 700 : 600,
+              textColor: isTinted ? itemPal.main : style.textColor,
+              textAnchor: "middle",
+            },
+          ];
+
+          if (it.label) {
+            cellChildren.push({
+              kind: "text",
+              x: cw / 2,
+              y: 35,
+              text: it.label,
+              fontFamily: fontSans,
+              fontSize: 9.5,
+              textColor: style.mutedTextColor,
+              textAnchor: "middle",
+            });
+          }
+
+          decorations.push({
+            kind: "group",
+            morphId: `${id}.item_${it.key}`,
+            x: curX,
+            y: cellsY,
+            width: cw,
+            height: cellH,
+            opacity: it.dimmed ? 0.4 : 1,
+            children: cellChildren,
+          });
+
+          curX += cw + cellGap;
+        });
+      }
+
+      // Render horizontal pointers (top & bottom)
+      const renderHorizPtrs = (
+        list: typeof pointers,
+        side: "top" | "bottom"
+      ) => {
+        const byIndex = new Map<number, typeof pointers>();
+        for (const p of list) {
+          const targetIdx = resolvePointerIndex(p.at);
+          if (targetIdx < 0 || !cellBoxes[targetIdx]) continue;
+          const bucket = byIndex.get(targetIdx) || [];
+          bucket.push(p);
+          byIndex.set(targetIdx, bucket);
+        }
+        byIndex.forEach((bucket, targetIdx) => {
+          const box = cellBoxes[targetIdx];
+          const pillH = 18;
+          const pillGap = 4;
+          const pillWidths = bucket.map((p) =>
+            Math.max(
+              24,
+              Math.ceil(this.measurer.measureLineWidth(p.name, 10, fontMono, 700) + 12)
+            )
+          );
+          const groupW =
+            pillWidths.reduce((s, w) => s + w, 0) +
+            Math.max(0, bucket.length - 1) * pillGap;
+          let px = box.x + box.w / 2 - groupW / 2;
+
+          bucket.forEach((p, bi) => {
+            const pw = pillWidths[bi];
+            const pTone = normalizeTone(p.tone, "accent");
+            const pPal = getTonePalette(this.theme, pTone);
+            const ptrCenterX = px + pw / 2;
+            if (side === "top") {
+              const py = titleBarHeight + padY;
+              decorations.push({
+                kind: "group",
+                morphId: `${id}.ptr_${p.name}`,
+                x: px,
+                y: py,
+                width: pw,
+                height: 28,
+                children: [
+                  {
+                    kind: "rect",
+                    x: 0,
+                    y: 0,
+                    width: pw,
+                    height: pillH,
+                    rx: 9,
+                    fill: pPal.main,
+                  },
+                  {
+                    kind: "text",
+                    x: pw / 2,
+                    y: 12.5,
+                    text: p.name,
+                    fontFamily: fontMono,
+                    fontSize: 10,
+                    fontWeight: 700,
+                    textColor: pPal.filledText,
+                    textAnchor: "middle",
+                  },
+                  {
+                    kind: "line",
+                    x: pw / 2,
+                    y: pillH,
+                    x2: pw / 2,
+                    y2: pillH + 8,
+                    stroke: pPal.main,
+                    strokeWidth: 1.5,
+                  },
+                ],
+              });
+            } else {
+              const py = cellsY + cellH + 4;
+              decorations.push({
+                kind: "group",
+                morphId: `${id}.ptr_${p.name}`,
+                x: px,
+                y: py,
+                width: pw,
+                height: 28,
+                children: [
+                  {
+                    kind: "line",
+                    x: pw / 2,
+                    y: 0,
+                    x2: pw / 2,
+                    y2: 8,
+                    stroke: pPal.main,
+                    strokeWidth: 1.5,
+                  },
+                  {
+                    kind: "rect",
+                    x: 0,
+                    y: 8,
+                    width: pw,
+                    height: pillH,
+                    rx: 9,
+                    fill: pPal.main,
+                  },
+                  {
+                    kind: "text",
+                    x: pw / 2,
+                    y: 20.5,
+                    text: p.name,
+                    fontFamily: fontMono,
+                    fontSize: 10,
+                    fontWeight: 700,
+                    textColor: pPal.filledText,
+                    textAnchor: "middle",
+                  },
+                ],
+              });
+            }
+            void ptrCenterX;
+            px += pw + pillGap;
+          });
+        });
+      };
+
+      renderHorizPtrs(topPtrs, "top");
+      renderHorizPtrs(bottomPtrs, "bottom");
+
+      return {
+        id,
+        type: "array",
+        x: spec.x ?? 0,
+        y: spec.y ?? 0,
+        width,
+        height,
+        style,
+        shape: "rect",
+        decorations,
+        subAnchors,
+        children: [],
+      };
+    }
+
+    // Vertical orientation (ideal for stacks / call stacks / queues)
+    const indexColW = showIndex ? 22 : 0;
+    const leftPtrs = pointers.filter(
+      (p) => (p.side || "right") === "left" && resolvePointerIndex(p.at) >= 0
+    );
+    const rightPtrs = pointers.filter(
+      (p) => (p.side || "right") !== "left" && resolvePointerIndex(p.at) >= 0
+    );
+    const measurePtrLane = (list: typeof pointers): number => {
+      if (list.length === 0) return 0;
+      let maxW = 0;
+      for (const p of list) {
+        const w = Math.ceil(this.measurer.measureLineWidth(p.name, 10, fontMono, 700) + 26);
+        maxW = Math.max(maxW, w);
+      }
+      return maxW;
+    };
+    const leftPtrLaneW = measurePtrLane(leftPtrs);
+    const rightPtrLaneW = measurePtrLane(rightPtrs);
+
+    const cellH = 34;
+    const emptyLabel = spec.emptyText || "(empty stack)";
+    const maxItemW = items.reduce((m, it) => {
+      const vw = this.measurer.measureLineWidth(it.value, 12, fontMono, 600);
+      const lw = it.label
+        ? this.measurer.measureLineWidth(it.label, 10, fontSans, 500) + 12
+        : 0;
+      return Math.max(m, Math.ceil(vw + lw + 24));
+    }, Math.ceil(this.measurer.measureLineWidth(emptyLabel, 11, fontMono, 500) + 28));
+    const cellW = Math.max(120, maxItemW);
+    const titleW = spec.title
+      ? this.measurer.measureLineWidth(spec.title, 12, fontSans, 600) + padX * 2 + 12
+      : 0;
+
+    const autoW = Math.max(
+      160,
+      padX * 2 + leftPtrLaneW + indexColW + cellW + rightPtrLaneW,
+      Math.ceil(titleW)
+    );
+    const width = typeof spec.width === "number" ? spec.width : autoW;
+    const cellsTotalH =
+      items.length > 0
+        ? items.length * cellH + Math.max(0, items.length - 1) * cellGap
+        : cellH;
+    const autoH = titleBarHeight + padY * 2 + cellsTotalH;
+    const height = typeof spec.height === "number" ? spec.height : autoH;
+
+    if (spec.title) {
+      decorations.push({
+        kind: "rect",
+        x: 0,
+        y: 0,
+        width,
+        height: titleBarHeight,
+        rx: 0,
+        fill: tonePalette.softBg,
+      });
+      decorations.push({
+        kind: "text",
+        x: padX,
+        y: titleBarHeight / 2 + 4,
+        text: spec.title,
+        fontFamily: fontSans,
+        fontSize: 12,
+        fontWeight: 600,
+        textColor: style.textColor,
+      });
+      decorations.push({
+        kind: "line",
+        x: 0,
+        y: titleBarHeight,
+        x2: width,
+        y2: titleBarHeight,
+        stroke: style.stroke,
+        strokeWidth: 1,
+      });
+    }
+
+    const cellsX = padX + leftPtrLaneW + indexColW;
+    const cellsStartY = titleBarHeight + padY;
+    const actualCellW = Math.max(
+      cellW,
+      width - padX * 2 - leftPtrLaneW - indexColW - rightPtrLaneW
+    );
+    const cellBoxes: Array<{ x: number; y: number; w: number; h: number }> = [];
+
+    if (items.length === 0) {
+      decorations.push({
+        kind: "rect",
+        x: cellsX,
+        y: cellsStartY,
+        width: actualCellW,
+        height: cellH,
+        rx: 6,
+        fill: this.theme.colors.surface,
+        stroke: this.theme.colors.border,
+        strokeWidth: 1,
+        strokeDasharray: "4 3",
+      });
+      decorations.push({
+        kind: "text",
+        x: cellsX + actualCellW / 2,
+        y: cellsStartY + cellH / 2 + 4,
+        text: emptyLabel,
+        fontFamily: fontMono,
+        fontSize: 11,
+        textColor: style.mutedTextColor,
+        textAnchor: "middle",
+      });
+    } else {
+      items.forEach((it, idx) => {
+        const cy = cellsStartY + idx * (cellH + cellGap);
+        const itemTone = normalizeTone(it.tone, style.tone);
+        const itemPal = getTonePalette(this.theme, itemTone);
+        const anchorId = `${id}.item_${it.key}`;
+        const isTinted = Boolean(it.tone || it.active);
+
+        cellBoxes.push({ x: cellsX, y: cy, w: actualCellW, h: cellH });
+        subAnchors.push({
+          anchorId,
+          x: cellsX,
+          y: cy,
+          width: actualCellW,
+          height: cellH,
+          highlight: Boolean(it.active),
+          tone: itemTone,
+        });
+
+        if (showIndex) {
+          decorations.push({
+            kind: "text",
+            x: cellsX - 7,
+            y: cy + cellH / 2 + 3.5,
+            text: String(idx),
+            fontFamily: fontMono,
+            fontSize: 9.5,
+            textColor: style.mutedTextColor,
+            textAnchor: "end",
+          });
+        }
+
+        const cellChildren: PrimitiveDecoration[] = [
+          {
+            kind: "table-cell",
+            anchorId,
+            x: 0,
+            y: 0,
+            width: actualCellW,
+            height: cellH,
+            rx: 6,
+            fill: isTinted ? itemPal.softBg : this.theme.colors.surface,
+            stroke: it.active
+              ? itemPal.main
+              : isTinted
+              ? itemPal.softBorder
+              : this.theme.colors.border,
+            strokeWidth: it.active ? 2 : 1.2,
+          },
+          {
+            kind: "text",
+            x: it.label ? 12 : actualCellW / 2,
+            y: cellH / 2 + 4.5,
+            text: it.value,
+            fontFamily: fontMono,
+            fontSize: 12,
+            fontWeight: it.active ? 700 : 600,
+            textColor: isTinted ? itemPal.main : style.textColor,
+            textAnchor: it.label ? "start" : "middle",
+          },
+        ];
+
+        if (it.label) {
+          cellChildren.push({
+            kind: "text",
+            x: actualCellW - 10,
+            y: cellH / 2 + 3.5,
+            text: it.label,
+            fontFamily: fontSans,
+            fontSize: 10,
+            textColor: style.mutedTextColor,
+            textAnchor: "end",
+          });
+        }
+
+        decorations.push({
+          kind: "group",
+          morphId: `${id}.item_${it.key}`,
+          x: cellsX,
+          y: cy,
+          width: actualCellW,
+          height: cellH,
+          opacity: it.dimmed ? 0.4 : 1,
+          children: cellChildren,
+        });
+      });
+    }
+
+    // Vertical pointers (left & right)
+    const renderVertPtrs = (list: typeof pointers, side: "left" | "right") => {
+      for (const p of list) {
+        const targetIdx = resolvePointerIndex(p.at);
+        if (targetIdx < 0 || !cellBoxes[targetIdx]) continue;
+        const box = cellBoxes[targetIdx];
+        const pTone = normalizeTone(p.tone, "accent");
+        const pPal = getTonePalette(this.theme, pTone);
+        const pw = Math.max(
+          28,
+          Math.ceil(this.measurer.measureLineWidth(p.name, 10, fontMono, 700) + 12)
+        );
+        const pillH = 18;
+        const py = box.y + (box.h - pillH) / 2;
+
+        if (side === "right") {
+          const px = box.x + box.w + 4;
+          decorations.push({
+            kind: "group",
+            morphId: `${id}.ptr_${p.name}`,
+            x: px,
+            y: py,
+            width: pw + 10,
+            height: pillH,
+            children: [
+              {
+                kind: "line",
+                x: 0,
+                y: pillH / 2,
+                x2: 8,
+                y2: pillH / 2,
+                stroke: pPal.main,
+                strokeWidth: 1.5,
+              },
+              {
+                kind: "rect",
+                x: 8,
+                y: 0,
+                width: pw,
+                height: pillH,
+                rx: 9,
+                fill: pPal.main,
+              },
+              {
+                kind: "text",
+                x: 8 + pw / 2,
+                y: 12.5,
+                text: p.name,
+                fontFamily: fontMono,
+                fontSize: 10,
+                fontWeight: 700,
+                textColor: pPal.filledText,
+                textAnchor: "middle",
+              },
+            ],
+          });
+        } else {
+          const px = Math.max(4, cellsX - indexColW - pw - 12);
+          decorations.push({
+            kind: "group",
+            morphId: `${id}.ptr_${p.name}`,
+            x: px,
+            y: py,
+            width: pw + 10,
+            height: pillH,
+            children: [
+              {
+                kind: "rect",
+                x: 0,
+                y: 0,
+                width: pw,
+                height: pillH,
+                rx: 9,
+                fill: pPal.main,
+              },
+              {
+                kind: "text",
+                x: pw / 2,
+                y: 12.5,
+                text: p.name,
+                fontFamily: fontMono,
+                fontSize: 10,
+                fontWeight: 700,
+                textColor: pPal.filledText,
+                textAnchor: "middle",
+              },
+              {
+                kind: "line",
+                x: pw,
+                y: pillH / 2,
+                x2: pw + 8,
+                y2: pillH / 2,
+                stroke: pPal.main,
+                strokeWidth: 1.5,
+              },
+            ],
+          });
+        }
+      }
+    };
+
+    renderVertPtrs(leftPtrs, "left");
+    renderVertPtrs(rightPtrs, "right");
+
+    return {
+      id,
+      type: "array",
       x: spec.x ?? 0,
       y: spec.y ?? 0,
       width,

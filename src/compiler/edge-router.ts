@@ -10,6 +10,7 @@
 
 import {
   coerceFiniteNumber,
+  resolveConnectionIds,
   VALID_MARKER_TYPES,
   type BoundingBox,
   type ConnectionSpec,
@@ -1898,9 +1899,10 @@ export function routeConnections(
   // Pass 1: Resolve endpoints, containers, sides, and collect port groups for Port Multiplexing
   const prepared: PreparedEdgeItem[] = [];
   let compactSkipSideToggle = 0;
+  const resolvedIds = resolveConnectionIds(connections);
 
   connections.forEach((conn, idx) => {
-    const id = conn.id || `edge_${idx + 1}`;
+    const id = resolvedIds[idx];
     const fromParsed = parseEndpoint(conn.from);
     const toParsed = parseEndpoint(conn.to);
 
