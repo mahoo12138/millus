@@ -21,6 +21,11 @@ export type SurfaceVariant =
 
 export type PresetStyle = "clean" | "sketch" | "blueprint";
 export type ResponsiveMode = "scale" | "reflow";
+export type CanvasAlign = "center" | "top" | "top-left";
+export type StepTransitionType = "morph" | "fade" | "cut";
+export type StepTimingCurve = "spring" | "ease" | "linear";
+export type StepPersistenceMode = "step" | "persist";
+export type ArrayOrientation = "horizontal" | "vertical";
 
 export interface SemanticStyleSpec {
   tone?: SemanticTone;
@@ -60,6 +65,10 @@ export interface BaseElementSpec {
   place?: PlaceSpec;
   layout?: LayoutConfig;
   style?: SemanticStyleSpec;
+  /** 0-based step index when this element enters layout (default 0) */
+  enterAt?: number;
+  /** 0-based step index when this element exits layout (half-open [enterAt, exitAt)) */
+  exitAt?: number;
 }
 
 export interface RectElementSpec extends BaseElementSpec {
@@ -204,6 +213,32 @@ export interface SequenceElementSpec extends BaseElementSpec {
   messages: SequenceMessageSpec[];
 }
 
+export interface ArrayItemSpec {
+  key: string;
+  value: string;
+  label?: string;
+  tone?: SemanticTone;
+  active?: boolean;
+  dimmed?: boolean;
+}
+
+export interface ArrayPointerSpec {
+  name: string;
+  at: string | number;
+  side?: "top" | "bottom" | "left" | "right";
+  tone?: SemanticTone;
+}
+
+export interface ArrayElementSpec extends BaseElementSpec {
+  type: "array";
+  title?: string;
+  orientation?: ArrayOrientation;
+  items: Array<string | ArrayItemSpec>;
+  pointers?: ArrayPointerSpec[];
+  showIndex?: boolean;
+  emptyText?: string;
+}
+
 export type ElementSpec =
   | RectElementSpec
   | PolygonElementSpec
@@ -218,7 +253,8 @@ export type ElementSpec =
   | BadgeElementSpec
   | CalloutElementSpec
   | BitfieldElementSpec
-  | SequenceElementSpec;
+  | SequenceElementSpec
+  | ArrayElementSpec;
 
 export interface ConnectionAnimationSpec {
   type?: "none" | "flow" | "pulse" | "bidirectional";
@@ -243,6 +279,79 @@ export interface ConnectionSpec {
   strokeStyle?: "solid" | "dashed" | "dotted";
   strokeWidth?: "thin" | "normal" | "thick";
   animation?: ConnectionAnimationSpec | boolean;
+  /** 0-based step index when this connection enters layout (default 0) */
+  enterAt?: number;
+  /** 0-based step index when this connection exits layout (half-open [enterAt, exitAt)) */
+  exitAt?: number;
+}
+
+export interface StepTimingSpec {
+  type?: StepTimingCurve;
+  duration?: number;
+}
+
+export interface PlaybackSpec {
+  transition?: StepTransitionType;
+  transitionDuration?: number;
+  focusPersistence?: StepPersistenceMode;
+  highlightPersistence?: StepPersistenceMode;
+  poster?: "last" | "first" | number;
+  autoplay?: boolean | "inview";
+  stepDuration?: number;
+  loop?: boolean;
+}
+
+export interface StepTravelEffectSpec {
+  travel: string;
+  token?: {
+    label?: string;
+    tone?: SemanticTone;
+  };
+  delay?: number;
+  duration?: number;
+}
+
+export interface StepPulseEffectSpec {
+  pulse: string;
+  tone?: SemanticTone;
+  delay?: number;
+  duration?: number;
+}
+
+export interface StepDrawEffectSpec {
+  draw: string;
+  delay?: number;
+  duration?: number;
+}
+
+export type StepEffectSpec =
+  | StepTravelEffectSpec
+  | StepPulseEffectSpec
+  | StepDrawEffectSpec;
+
+export type StepAddElementSpec = ElementSpec & {
+  parent?: string;
+  index?: number;
+};
+
+export type StepAddItemSpec = StepAddElementSpec | ConnectionSpec;
+
+export interface StepSpec {
+  id?: string;
+  title?: string;
+  chapter?: string;
+  caption?: string;
+  duration?: number;
+  transition?: StepTransitionType;
+  timing?: StepTimingSpec;
+  update?: Record<string, Record<string, unknown>>;
+  add?: StepAddItemSpec[];
+  remove?: string[];
+  focus?: string[] | null;
+  focusPersistence?: StepPersistenceMode;
+  highlight?: string[] | null;
+  highlightPersistence?: StepPersistenceMode;
+  effects?: StepEffectSpec[];
 }
 
 export interface IllustrationSpec {
@@ -254,14 +363,17 @@ export interface IllustrationSpec {
     padding?: number | [number, number, number, number];
     background?: "transparent" | "surface" | "dots" | "grid";
     layout?: LayoutConfig;
+    align?: CanvasAlign;
   };
   style?: {
     preset?: PresetStyle;
     roughness?: number;
     fontFamily?: "sans" | "mono";
   };
+  playback?: PlaybackSpec;
   elements: ElementSpec[];
   connections?: ConnectionSpec[];
+  steps?: StepSpec[];
 }
 
 // ============================================================================
@@ -352,7 +464,8 @@ export interface PrimitiveDecoration {
     | "icon"
     | "badge"
     | "code-line"
-    | "table-cell";
+    | "table-cell"
+    | "group";
   x: number;
   y: number;
   width?: number;
@@ -377,6 +490,8 @@ export interface PrimitiveDecoration {
   fontWeight?: string | number;
   textAnchor?: "start" | "middle" | "end";
   anchorId?: string;
+  morphId?: string;
+  children?: PrimitiveDecoration[];
   opacity?: number;
 }
 
@@ -442,6 +557,24 @@ export interface FocusAdjacencyEntry {
   edgeIds: Set<string>;
 }
 
+export interface StepSceneMeta {
+  index: number;
+  total: number;
+  id: string;
+  title?: string;
+  chapter?: string;
+  caption?: string;
+  durationMs: number;
+  transition: StepTransitionType;
+  timing: {
+    type: StepTimingCurve;
+    durationMs: number;
+  };
+  focus: string[];
+  highlight: string[];
+  effects: StepEffectSpec[];
+}
+
 export interface SceneGraph {
   title?: string;
   width: number;
@@ -454,6 +587,7 @@ export interface SceneGraph {
   nodes: SceneNode[];
   edges: SceneEdge[];
   adjacency: Record<string, FocusAdjacencyEntry>;
+  step?: StepSceneMeta;
 }
 
 // ============================================================================
@@ -481,6 +615,7 @@ export const ELEMENT_TYPES = [
   "callout",
   "bitfield",
   "sequence",
+  "array",
 ] as const;
 
 export const VALID_ELEMENT_TYPES: ReadonlySet<string> = new Set<string>(
@@ -594,7 +729,119 @@ export const SEQUENCE_MESSAGE_TYPES = ["sync", "async", "reply"] as const;
 export const VALID_SEQUENCE_MESSAGE_TYPES: ReadonlySet<string> =
   new Set<string>(SEQUENCE_MESSAGE_TYPES);
 
+export const CANVAS_ALIGNS: readonly CanvasAlign[] = [
+  "center",
+  "top",
+  "top-left",
+] as const;
+export const VALID_CANVAS_ALIGNS: ReadonlySet<string> = new Set<string>(
+  CANVAS_ALIGNS
+);
+
+export const STEP_TRANSITION_TYPES: readonly StepTransitionType[] = [
+  "morph",
+  "fade",
+  "cut",
+] as const;
+export const VALID_STEP_TRANSITION_TYPES: ReadonlySet<string> = new Set<string>(
+  STEP_TRANSITION_TYPES
+);
+
+export const STEP_TIMING_CURVES: readonly StepTimingCurve[] = [
+  "spring",
+  "ease",
+  "linear",
+] as const;
+export const VALID_STEP_TIMING_CURVES: ReadonlySet<string> = new Set<string>(
+  STEP_TIMING_CURVES
+);
+
+export const STEP_PERSISTENCE_MODES: readonly StepPersistenceMode[] = [
+  "step",
+  "persist",
+] as const;
+export const VALID_STEP_PERSISTENCE_MODES: ReadonlySet<string> =
+  new Set<string>(STEP_PERSISTENCE_MODES);
+
+export const ARRAY_ORIENTATIONS: readonly ArrayOrientation[] = [
+  "horizontal",
+  "vertical",
+] as const;
+export const VALID_ARRAY_ORIENTATIONS: ReadonlySet<string> = new Set<string>(
+  ARRAY_ORIENTATIONS
+);
+
+export const MAX_ILLUSTRATION_STEPS = 128;
+
 export const ELEMENT_ID_PATTERN = /^[A-Za-z_][\w-]*$/;
+
+/**
+ * Extracts the anchor base (node id or sub-anchor like `code1.line_2`) from a connection endpoint,
+ * stripping any `@port` / `@port:ratio` suffix.
+ */
+export function extractConnectionAnchorBase(endpoint: string): string {
+  return String(endpoint || "").split("@")[0].trim();
+}
+
+/**
+ * Assigns deterministic, reorder- & insertion-stable IDs to connections.
+ * Explicit `conn.id` values are preserved; omitted IDs are derived from endpoints
+ * as `<fromAnchor>-><toAnchor>` (appending `#2`, `#3`, ... for parallel edges).
+ */
+export function resolveConnectionIds(
+  connections: readonly ConnectionSpec[] | undefined
+): string[] {
+  if (!connections || connections.length === 0) return [];
+  const used = new Set<string>();
+  for (const conn of connections) {
+    if (typeof conn.id === "string" && conn.id.trim()) {
+      used.add(conn.id.trim());
+    }
+  }
+
+  const pairCounts = new Map<string, number>();
+  return connections.map((conn) => {
+    if (typeof conn.id === "string" && conn.id.trim()) {
+      return conn.id.trim();
+    }
+    const base = `${extractConnectionAnchorBase(conn.from)}->${extractConnectionAnchorBase(conn.to)}`;
+    let count = (pairCounts.get(base) || 0) + 1;
+    let candidate = count === 1 ? base : `${base}#${count}`;
+    while (used.has(candidate)) {
+      count++;
+      candidate = `${base}#${count}`;
+    }
+    pairCounts.set(base, count);
+    used.add(candidate);
+    return candidate;
+  });
+}
+
+/**
+ * Checks whether an IllustrationSpec defines step-by-step playback
+ * (either via `steps[]` or via `enterAt` / `exitAt` on any element or connection).
+ */
+export function hasStepsSpec(spec: IllustrationSpec | null | undefined): boolean {
+  if (!spec) return false;
+  if (Array.isArray(spec.steps) && spec.steps.length > 0) return true;
+  const checkEls = (els: ElementSpec[] | undefined): boolean => {
+    if (!els) return false;
+    for (const el of els) {
+      if (el.enterAt !== undefined || el.exitAt !== undefined) return true;
+      if ("children" in el && Array.isArray(el.children) && checkEls(el.children)) {
+        return true;
+      }
+    }
+    return false;
+  };
+  if (checkEls(spec.elements)) return true;
+  if (spec.connections) {
+    for (const conn of spec.connections) {
+      if (conn.enterAt !== undefined || conn.exitAt !== undefined) return true;
+    }
+  }
+  return false;
+}
 
 const SVG_PATH_D_WHITELIST = /^[MmLlHhVvCcSsQqTtAaZz0-9\s.,+\-eE]+$/;
 
@@ -1273,22 +1520,93 @@ export function validateIllustrationSpec(input: unknown): {
 
   const obj = parsedInput as Record<string, unknown>;
   const knownNodeIds = new Set<string>();
+  const allKnownNodeIds = new Set<string>();
+  const allKnownEdgeIds = new Set<string>();
   const calloutTargets: Array<{ path: string; target: string }> = [];
+
+  const checkStepIndex = (val: unknown, fieldPath: string): number | undefined => {
+    if (val === undefined) return undefined;
+    if (typeof val !== "number" || !Number.isInteger(val) || val < 0) {
+      errors.push(`${fieldPath} must be a non-negative integer.`);
+      return undefined;
+    }
+    return val;
+  };
 
   if (obj.canvas && typeof obj.canvas === "object") {
     const canvas = obj.canvas as Record<string, unknown>;
     checkEnum(canvas.background, VALID_CANVAS_BACKGROUNDS, "canvas.background");
+    checkEnum(canvas.align, VALID_CANVAS_ALIGNS, "canvas.align");
   }
   if (obj.style && typeof obj.style === "object") {
     const style = obj.style as Record<string, unknown>;
     checkEnum(style.preset, VALID_PRESET_STYLES, "style.preset");
   }
+  if (obj.playback !== undefined) {
+    if (!obj.playback || typeof obj.playback !== "object" || Array.isArray(obj.playback)) {
+      errors.push("'playback' must be an object when provided.");
+    } else {
+      const pb = obj.playback as Record<string, unknown>;
+      checkEnum(pb.transition, VALID_STEP_TRANSITION_TYPES, "playback.transition");
+      checkEnum(
+        pb.focusPersistence,
+        VALID_STEP_PERSISTENCE_MODES,
+        "playback.focusPersistence"
+      );
+      checkEnum(
+        pb.highlightPersistence,
+        VALID_STEP_PERSISTENCE_MODES,
+        "playback.highlightPersistence"
+      );
+      if (
+        pb.transitionDuration !== undefined &&
+        (typeof pb.transitionDuration !== "number" ||
+          !Number.isFinite(pb.transitionDuration) ||
+          pb.transitionDuration < 0)
+      ) {
+        warnings.push("playback.transitionDuration should be a non-negative number.");
+      }
+      if (
+        pb.stepDuration !== undefined &&
+        (typeof pb.stepDuration !== "number" ||
+          !Number.isFinite(pb.stepDuration) ||
+          pb.stepDuration < 0)
+      ) {
+        warnings.push("playback.stepDuration should be a non-negative number.");
+      }
+      if (
+        pb.poster !== undefined &&
+        pb.poster !== "last" &&
+        pb.poster !== "first" &&
+        !(typeof pb.poster === "number" && Number.isInteger(pb.poster) && pb.poster >= 0)
+      ) {
+        warnings.push(
+          'playback.poster should be "last", "first", or a non-negative step index.'
+        );
+      }
+    }
+  }
+
+  const collectElementIdsOnly = (elements: unknown[], targetSet: Set<string>): void => {
+    for (const el of elements) {
+      if (!el || typeof el !== "object" || Array.isArray(el)) continue;
+      const typed = el as Record<string, unknown>;
+      if (typeof typed.id === "string" && typed.id.trim()) {
+        targetSet.add(typed.id.trim());
+      }
+      if (Array.isArray(typed.children)) {
+        collectElementIdsOnly(typed.children, targetSet);
+      }
+    }
+  };
 
   const validateElementTree = (
     elements: unknown[],
-    pathPrefix: string
+    pathPrefix: string,
+    opts: { allowKnownDupes?: boolean; externalSiblingIds?: ReadonlySet<string> } = {}
   ): void => {
-    const siblingIds = new Set<string>();
+    const siblingIds = new Set<string>(opts.externalSiblingIds || []);
+    const localIds = new Set<string>();
 
     elements.forEach((el, idx) => {
       const itemPath = `${pathPrefix}[${idx}]`;
@@ -1309,6 +1627,14 @@ export function validateIllustrationSpec(input: unknown): {
         );
       }
 
+      const enterAt = checkStepIndex(typed.enterAt, `${itemPath}.enterAt`);
+      const exitAt = checkStepIndex(typed.exitAt, `${itemPath}.exitAt`);
+      if (enterAt !== undefined && exitAt !== undefined && exitAt <= enterAt) {
+        warnings.push(
+          `${itemPath} has exitAt (${exitAt}) <= enterAt (${enterAt}) and will never be visible.`
+        );
+      }
+
       if (typed.id !== undefined) {
         if (typeof typed.id !== "string" || !typed.id.trim()) {
           errors.push(`${itemPath}.id must be a non-empty string.`);
@@ -1319,10 +1645,12 @@ export function validateIllustrationSpec(input: unknown): {
               `${itemPath} has invalid element id "${id}". IDs must match /^[A-Za-z_][\\w-]*$/ (no ".", "@", or spaces).`
             );
           } else {
-            if (knownNodeIds.has(id)) {
+            if (localIds.has(id) || (!opts.allowKnownDupes && knownNodeIds.has(id))) {
               errors.push(`${itemPath} has duplicate element id "${id}".`);
             }
+            localIds.add(id);
             knownNodeIds.add(id);
+            allKnownNodeIds.add(id);
             siblingIds.add(id);
           }
         }
@@ -1403,10 +1731,35 @@ export function validateIllustrationSpec(input: unknown): {
             }
           });
         }
+      } else if (typed.type === "array") {
+        checkEnum(typed.orientation, VALID_ARRAY_ORIENTATIONS, `${itemPath}.orientation`);
+        if (typed.items !== undefined && !Array.isArray(typed.items)) {
+          errors.push(`${itemPath}.items must be an array.`);
+        } else if (Array.isArray(typed.items)) {
+          typed.items.forEach((item, iIdx) => {
+            if (item && typeof item === "object") {
+              const it = item as Record<string, unknown>;
+              if (typeof it.key !== "string" || !it.key.trim()) {
+                warnings.push(`${itemPath}.items[${iIdx}] should include a non-empty string 'key' for stable morph transitions.`);
+              }
+              checkEnum(it.tone, VALID_SEMANTIC_TONES, `${itemPath}.items[${iIdx}].tone`);
+            }
+          });
+        }
+        if (Array.isArray(typed.pointers)) {
+          typed.pointers.forEach((ptr, pIdx) => {
+            if (!ptr || typeof ptr !== "object") return;
+            const p = ptr as Record<string, unknown>;
+            checkEnum(p.tone, VALID_SEMANTIC_TONES, `${itemPath}.pointers[${pIdx}].tone`);
+            checkEnum(p.side, VALID_CALLOUT_SIDES, `${itemPath}.pointers[${pIdx}].side`);
+          });
+        }
       }
 
       if (Array.isArray(typed.children)) {
-        validateElementTree(typed.children, `${itemPath}.children`);
+        validateElementTree(typed.children, `${itemPath}.children`, {
+          allowKnownDupes: opts.allowKnownDupes,
+        });
       }
     });
 
@@ -1438,21 +1791,111 @@ export function validateIllustrationSpec(input: unknown): {
     });
   };
 
+  const validateConnectionItem = (
+    conn: unknown,
+    path: string,
+    nodeIdPool: ReadonlySet<string>
+  ): void => {
+    if (!conn || typeof conn !== "object" || Array.isArray(conn)) {
+      errors.push(`${path} must be an object.`);
+      return;
+    }
+    const typed = conn as Record<string, unknown>;
+    const enterAt = checkStepIndex(typed.enterAt, `${path}.enterAt`);
+    const exitAt = checkStepIndex(typed.exitAt, `${path}.exitAt`);
+    if (enterAt !== undefined && exitAt !== undefined && exitAt <= enterAt) {
+      warnings.push(
+        `${path} has exitAt (${exitAt}) <= enterAt (${enterAt}) and will never be visible.`
+      );
+    }
+
+    for (const endKey of ["from", "to"] as const) {
+      const rawEnd = typed[endKey];
+      if (typeof rawEnd !== "string" || !rawEnd.trim()) {
+        errors.push(
+          `${path} is missing a valid '${endKey}' endpoint string.`
+        );
+        continue;
+      }
+      const baseId = rawEnd.split("@")[0].split(".")[0].trim();
+      if (!nodeIdPool.has(baseId)) {
+        const suggestion = suggestClosestId(baseId, nodeIdPool);
+        const hint = suggestion ? ` Did you mean "${suggestion}"?` : "";
+        errors.push(
+          `${path}.${endKey} ("${rawEnd}") references unknown element id "${baseId}".${hint}`
+        );
+      }
+    }
+
+    checkEnum(typed.routing, VALID_ROUTING_MODES, `${path}.routing`);
+    checkEnum(typed.tone, VALID_SEMANTIC_TONES, `${path}.tone`);
+    checkEnum(typed.strokeStyle, VALID_STROKE_STYLES, `${path}.strokeStyle`);
+    checkEnum(typed.strokeWidth, VALID_STROKE_WIDTHS, `${path}.strokeWidth`);
+    checkEnum(typed.startMarker, VALID_MARKER_TYPES, `${path}.startMarker`);
+    checkEnum(typed.endMarker, VALID_MARKER_TYPES, `${path}.endMarker`);
+    checkEnum(typed.labelSide, VALID_LABEL_SIDES, `${path}.labelSide`);
+    if (typed.animation && typeof typed.animation === "object") {
+      const anim = typed.animation as Record<string, unknown>;
+      checkEnum(anim.type, VALID_ANIMATION_TYPES, `${path}.animation.type`);
+      checkEnum(anim.speed, VALID_ANIMATION_SPEEDS, `${path}.animation.speed`);
+    }
+  };
+
   if (!Array.isArray(obj.elements)) {
     errors.push("Missing or invalid 'elements' array at root.");
   } else {
     validateElementTree(obj.elements, "elements");
+  }
 
-    // Check ALL callout target references (top-level and nested inside groups/windows/cards)
-    for (const c of calloutTargets) {
-      const baseTarget = c.target.split("@")[0].split(".")[0].trim();
-      if (!knownNodeIds.has(baseTarget)) {
-        const suggestion = suggestClosestId(baseTarget, knownNodeIds);
-        const hint = suggestion ? ` Did you mean "${suggestion}"?` : "";
-        errors.push(
-          `${c.path}.target references unknown element id "${baseTarget}".${hint}`
-        );
+  // Pre-collect step-added node IDs & connection IDs so cross-step references validate cleanly
+  const isConnectionLike = (item: unknown): item is ConnectionSpec =>
+    Boolean(
+      item &&
+        typeof item === "object" &&
+        !Array.isArray(item) &&
+        typeof (item as Record<string, unknown>).from === "string" &&
+        typeof (item as Record<string, unknown>).to === "string" &&
+        (item as Record<string, unknown>).type === undefined
+    );
+
+  const rootConnectionsForIds: ConnectionSpec[] = Array.isArray(obj.connections)
+    ? (obj.connections.filter(isConnectionLike) as ConnectionSpec[])
+    : [];
+  for (const cid of resolveConnectionIds(rootConnectionsForIds)) {
+    allKnownEdgeIds.add(cid);
+  }
+
+  if (Array.isArray(obj.steps)) {
+    for (const step of obj.steps) {
+      if (!step || typeof step !== "object" || Array.isArray(step)) continue;
+      const addList = (step as Record<string, unknown>).add;
+      if (Array.isArray(addList)) {
+        const addedEls: unknown[] = [];
+        const addedConns: ConnectionSpec[] = [];
+        for (const item of addList) {
+          if (isConnectionLike(item)) {
+            addedConns.push(item);
+          } else {
+            addedEls.push(item);
+          }
+        }
+        collectElementIdsOnly(addedEls, allKnownNodeIds);
+        for (const cid of resolveConnectionIds([...rootConnectionsForIds, ...addedConns])) {
+          allKnownEdgeIds.add(cid);
+        }
       }
+    }
+  }
+
+  // Check ALL callout target references (top-level and nested inside groups/windows/cards)
+  for (const c of calloutTargets) {
+    const baseTarget = c.target.split("@")[0].split(".")[0].trim();
+    if (!allKnownNodeIds.has(baseTarget)) {
+      const suggestion = suggestClosestId(baseTarget, allKnownNodeIds);
+      const hint = suggestion ? ` Did you mean "${suggestion}"?` : "";
+      errors.push(
+        `${c.path}.target references unknown element id "${baseTarget}".${hint}`
+      );
     }
   }
 
@@ -1461,68 +1904,198 @@ export function validateIllustrationSpec(input: unknown): {
       errors.push("'connections' must be an array when provided.");
     } else {
       obj.connections.forEach((conn, idx) => {
-        if (!conn || typeof conn !== "object" || Array.isArray(conn)) {
-          errors.push(`connections[${idx}] must be an object.`);
+        validateConnectionItem(conn, `connections[${idx}]`, allKnownNodeIds);
+      });
+    }
+  }
+
+  // Validate steps[]
+  if (obj.steps !== undefined) {
+    if (!Array.isArray(obj.steps)) {
+      errors.push("'steps' must be an array when provided.");
+    } else {
+      if (obj.steps.length > MAX_ILLUSTRATION_STEPS) {
+        errors.push(
+          `'steps' exceeds maximum allowed count of ${MAX_ILLUSTRATION_STEPS} (got ${obj.steps.length}).`
+        );
+      }
+
+      const allTargetIds = new Set<string>([...allKnownNodeIds, ...allKnownEdgeIds]);
+
+      obj.steps.forEach((rawStep, sIdx) => {
+        const sp = `steps[${sIdx}]`;
+        if (!rawStep || typeof rawStep !== "object" || Array.isArray(rawStep)) {
+          errors.push(`${sp} must be an object.`);
           return;
         }
-        const typed = conn as Record<string, unknown>;
-        for (const endKey of ["from", "to"] as const) {
-          const rawEnd = typed[endKey];
-          if (typeof rawEnd !== "string" || !rawEnd.trim()) {
-            errors.push(
-              `connections[${idx}] is missing a valid '${endKey}' endpoint string.`
-            );
-            continue;
-          }
-          const baseId = rawEnd.split("@")[0].split(".")[0].trim();
-          if (!knownNodeIds.has(baseId)) {
-            const suggestion = suggestClosestId(baseId, knownNodeIds);
-            const hint = suggestion ? ` Did you mean "${suggestion}"?` : "";
-            errors.push(
-              `connections[${idx}].${endKey} ("${rawEnd}") references unknown element id "${baseId}".${hint}`
-            );
+        const st = rawStep as Record<string, unknown>;
+        checkEnum(st.transition, VALID_STEP_TRANSITION_TYPES, `${sp}.transition`);
+        checkEnum(
+          st.focusPersistence,
+          VALID_STEP_PERSISTENCE_MODES,
+          `${sp}.focusPersistence`
+        );
+        checkEnum(
+          st.highlightPersistence,
+          VALID_STEP_PERSISTENCE_MODES,
+          `${sp}.highlightPersistence`
+        );
+
+        if (st.timing !== undefined) {
+          if (!st.timing || typeof st.timing !== "object" || Array.isArray(st.timing)) {
+            warnings.push(`${sp}.timing should be an object.`);
+          } else {
+            const tm = st.timing as Record<string, unknown>;
+            checkEnum(tm.type, VALID_STEP_TIMING_CURVES, `${sp}.timing.type`);
           }
         }
 
-        checkEnum(typed.routing, VALID_ROUTING_MODES, `connections[${idx}].routing`);
-        checkEnum(typed.tone, VALID_SEMANTIC_TONES, `connections[${idx}].tone`);
-        checkEnum(
-          typed.strokeStyle,
-          VALID_STROKE_STYLES,
-          `connections[${idx}].strokeStyle`
-        );
-        checkEnum(
-          typed.strokeWidth,
-          VALID_STROKE_WIDTHS,
-          `connections[${idx}].strokeWidth`
-        );
-        checkEnum(
-          typed.startMarker,
-          VALID_MARKER_TYPES,
-          `connections[${idx}].startMarker`
-        );
-        checkEnum(
-          typed.endMarker,
-          VALID_MARKER_TYPES,
-          `connections[${idx}].endMarker`
-        );
-        checkEnum(
-          typed.labelSide,
-          VALID_LABEL_SIDES,
-          `connections[${idx}].labelSide`
-        );
-        if (typed.animation && typeof typed.animation === "object") {
-          const anim = typed.animation as Record<string, unknown>;
-          checkEnum(
-            anim.type,
-            VALID_ANIMATION_TYPES,
-            `connections[${idx}].animation.type`
-          );
-          checkEnum(
-            anim.speed,
-            VALID_ANIMATION_SPEEDS,
-            `connections[${idx}].animation.speed`
-          );
+        if (st.add !== undefined) {
+          if (!Array.isArray(st.add)) {
+            errors.push(`${sp}.add must be an array.`);
+          } else {
+            const addEls: unknown[] = [];
+            st.add.forEach((item, aIdx) => {
+              if (isConnectionLike(item)) {
+                validateConnectionItem(item, `${sp}.add[${aIdx}]`, allKnownNodeIds);
+              } else {
+                addEls.push(item);
+              }
+            });
+            if (addEls.length > 0) {
+              validateElementTree(addEls, `${sp}.add`, {
+                allowKnownDupes: true,
+                externalSiblingIds: allKnownNodeIds,
+              });
+            }
+          }
+        }
+
+        if (st.remove !== undefined) {
+          if (!Array.isArray(st.remove)) {
+            errors.push(`${sp}.remove must be an array of IDs.`);
+          } else {
+            st.remove.forEach((rid, rIdx) => {
+              if (typeof rid !== "string" || !rid.trim()) {
+                errors.push(`${sp}.remove[${rIdx}] must be a non-empty string.`);
+              } else if (!allTargetIds.has(rid.trim())) {
+                const suggestion = suggestClosestId(rid.trim(), allTargetIds);
+                const hint = suggestion ? ` Did you mean "${suggestion}"?` : "";
+                warnings.push(
+                  `${sp}.remove[${rIdx}] references unknown id "${rid}".${hint}`
+                );
+              }
+            });
+          }
+        }
+
+        if (st.update !== undefined) {
+          if (!st.update || typeof st.update !== "object" || Array.isArray(st.update)) {
+            errors.push(`${sp}.update must be an object mapping target IDs to patch objects.`);
+          } else {
+            for (const [rawKey, patchVal] of Object.entries(
+              st.update as Record<string, unknown>
+            )) {
+              const baseId = rawKey.includes("->")
+                ? rawKey.trim()
+                : rawKey.split(".")[0].trim();
+              if (!allTargetIds.has(rawKey.trim()) && !allTargetIds.has(baseId)) {
+                const suggestion = suggestClosestId(baseId, allTargetIds);
+                const hint = suggestion ? ` Did you mean "${suggestion}"?` : "";
+                errors.push(
+                  `${sp}.update["${rawKey}"] references unknown target id "${baseId}".${hint}`
+                );
+              }
+              if (!patchVal || typeof patchVal !== "object" || Array.isArray(patchVal)) {
+                errors.push(`${sp}.update["${rawKey}"] value must be an object.`);
+              }
+            }
+          }
+        }
+
+        const validateTargetList = (val: unknown, fieldPath: string) => {
+          if (val === undefined || val === null) return;
+          if (!Array.isArray(val)) {
+            errors.push(`${fieldPath} must be an array of target IDs or null.`);
+            return;
+          }
+          val.forEach((tid, tIdx) => {
+            if (typeof tid !== "string" || !tid.trim()) {
+              errors.push(`${fieldPath}[${tIdx}] must be a non-empty string.`);
+              return;
+            }
+            const trimmed = tid.trim();
+            const baseId = trimmed.includes("->")
+              ? trimmed
+              : trimmed.split("@")[0].split(".")[0].trim();
+            if (!allTargetIds.has(trimmed) && !allTargetIds.has(baseId)) {
+              const suggestion = suggestClosestId(baseId, allTargetIds);
+              const hint = suggestion ? ` Did you mean "${suggestion}"?` : "";
+              warnings.push(
+                `${fieldPath}[${tIdx}] references unknown target "${tid}".${hint}`
+              );
+            }
+          });
+        };
+
+        validateTargetList(st.focus, `${sp}.focus`);
+        validateTargetList(st.highlight, `${sp}.highlight`);
+
+        if (st.effects !== undefined) {
+          if (!Array.isArray(st.effects)) {
+            errors.push(`${sp}.effects must be an array.`);
+          } else {
+            st.effects.forEach((eff, eIdx) => {
+              const ep = `${sp}.effects[${eIdx}]`;
+              if (!eff || typeof eff !== "object" || Array.isArray(eff)) {
+                errors.push(`${ep} must be an object.`);
+                return;
+              }
+              const e = eff as Record<string, unknown>;
+              const hasTravel = typeof e.travel === "string" && e.travel.trim().length > 0;
+              const hasPulse = typeof e.pulse === "string" && e.pulse.trim().length > 0;
+              const hasDraw = typeof e.draw === "string" && e.draw.trim().length > 0;
+              if (!hasTravel && !hasPulse && !hasDraw) {
+                errors.push(
+                  `${ep} must specify one of 'travel' (edge id), 'pulse' (node/anchor id), or 'draw' (edge id).`
+                );
+                return;
+              }
+              if (hasTravel) {
+                const target = (e.travel as string).trim();
+                if (!allKnownEdgeIds.has(target)) {
+                  const suggestion = suggestClosestId(target, allKnownEdgeIds);
+                  const hint = suggestion ? ` Did you mean "${suggestion}"?` : "";
+                  warnings.push(`${ep}.travel references unknown edge id "${target}".${hint}`);
+                }
+                if (e.token && typeof e.token === "object") {
+                  checkEnum(
+                    (e.token as Record<string, unknown>).tone,
+                    VALID_SEMANTIC_TONES,
+                    `${ep}.token.tone`
+                  );
+                }
+              }
+              if (hasDraw) {
+                const target = (e.draw as string).trim();
+                if (!allKnownEdgeIds.has(target)) {
+                  const suggestion = suggestClosestId(target, allKnownEdgeIds);
+                  const hint = suggestion ? ` Did you mean "${suggestion}"?` : "";
+                  warnings.push(`${ep}.draw references unknown edge id "${target}".${hint}`);
+                }
+              }
+              if (hasPulse) {
+                const target = (e.pulse as string).trim();
+                const baseId = target.split("@")[0].split(".")[0].trim();
+                if (!allTargetIds.has(target) && !allTargetIds.has(baseId)) {
+                  const suggestion = suggestClosestId(baseId, allTargetIds);
+                  const hint = suggestion ? ` Did you mean "${suggestion}"?` : "";
+                  warnings.push(`${ep}.pulse references unknown target "${target}".${hint}`);
+                }
+                checkEnum(e.tone, VALID_SEMANTIC_TONES, `${ep}.tone`);
+              }
+            });
+          }
         }
       });
     }

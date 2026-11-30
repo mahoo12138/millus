@@ -6,7 +6,9 @@
 import {
   ANIMATION_SPEEDS,
   ANIMATION_TYPES,
+  ARRAY_ORIENTATIONS,
   CALLOUT_SIDES,
+  CANVAS_ALIGNS,
   CANVAS_BACKGROUNDS,
   ELEMENT_ID_PATTERN,
   ELEMENT_TYPES,
@@ -17,6 +19,9 @@ import {
   ROUTING_MODES,
   SEMANTIC_TONES,
   SEQUENCE_MESSAGE_TYPES,
+  STEP_PERSISTENCE_MODES,
+  STEP_TIMING_CURVES,
+  STEP_TRANSITION_TYPES,
   STROKE_STYLES,
   STROKE_WIDTHS,
   SURFACE_VARIANTS,
@@ -36,16 +41,24 @@ Instead of writing raw SVG or Mermaid, output a structured JSON (or YAML) block 
    - \`card\`: Title, optional icon (\`cpu\`, \`layers\`, \`database\`, \`cloud\`, \`lock\`, \`sparkles\`, \`terminal\`, \`code\`, \`server\`, \`globe\`, \`zap\`, \`shield\`, \`check\`, \`git\`, \`key\`, \`box\`, \`activity\`, \`hard-drive\`, \`wifi\`, \`sliders\`, \`send\`), badge, and body text.
    - \`code-block\`: Displays syntax-highlighted code with \`highlightLines: [2, 3]\`. Each 1-indexed line exposes an anchor \`<id>.line_<n>\` (e.g. \`from: "code1.line_2@right"\`).
    - \`table\`: Memory layout, struct fields, or cache tables. Each cell exposes an anchor \`<id>.cell_<row>_<col>\`.
+   - \`array\`: Keyed arrays, stacks (\`orientation: "vertical"\`), and sliding windows (\`items: [{ key, value, label, tone, active }]\`, \`pointers: [{ name, at, side, tone }]\`). Stable \`key\` values enable smooth Magic Move push/pop/swap animations and expose anchors \`<id>.item_<key>\`.
    - \`bitfield\`: Network packet headers, CPU registers, or memory bit layouts (\`title\`, \`totalBits\`, \`fields: [{ name, bits, value, tone }]\`). Each field exposes an anchor \`<id>.field_<idx>\`.
    - \`sequence\`: Protocol handshakes and RPC lifelines (\`title\`, \`actors: [{ id, label, sublabel, tone }]\`, \`messages: [{ from, to, label, type: "sync" | "async" | "reply", tone }]\`).
    - \`cylinder\` & \`queue\`: 3D storage database cylinder and horizontal message queue pipe (\`label\`, \`sublabel\`, \`style\`).
    - \`terminal\`: CLI commands and outputs. Each 1-indexed line exposes an anchor \`<id>.line_<n>\`.
    - \`callout\`: Floating annotation pointing to \`target: "<node_or_subanchor_id>"\`.
 5. **Connections, Labels & Animation**:
-   - Connect any node or sub-anchor using \`from: "nodeA@right"\`, \`to: "nodeB@left"\` (or with explicit port ratio \`"nodeA@right:30%"\`). Note: in mobile compact \`reflow\` mode, explicit port sides are intentionally re-selected automatically to suit vertical stacking.
+   - Connect any node or sub-anchor using \`from: "nodeA@right"\`, \`to: "nodeB@left"\` (or with explicit port ratio \`"nodeA@right:30%"\`). Note: in mobile compact \`reflow\` mode, explicit port sides are intentionally re-selected automatically to suit vertical stacking. Omitted edge IDs are deterministically derived as \`"<fromAnchor>-><toAnchor>"\` (e.g. \`"client->api"\`).
    - Set \`routing: "orthogonal" | "curved" | "straight"\`.
    - Fine-tune edge labels with \`label\`, \`labelPosition: "start" | "center" | "end" | 0.5\`, \`labelSide: "center" | "top" | "bottom" | "left" | "right"\`, and \`labelOffset: [dx, dy]\`.
    - Add \`animation: { type: "flow" | "pulse" | "bidirectional", speed: "normal" }\` for active data/request paths.
+6. **Step-by-Step Explainers (\`steps\` & \`enterAt\`/\`exitAt\`)**:
+   - For simple progressive reveals, set 0-based \`enterAt\` (and optional \`exitAt\`) directly on elements or connections. Hidden elements do not occupy space; each step re-layouts cleanly inside a fixed outer canvas (\`canvas.align: "center" | "top" | "top-left"\`).
+   - For rich walkthroughs (algorithms, protocols, data updates), add \`steps: [{ id, chapter, caption, update, add, remove, focus, focusPersistence, highlight, highlightPersistence, transition, effects }]\`:
+     - Keep \`steps\` concise (typically 3–12 steps) with clear, action-oriented \`caption\` strings (<= 60 chars).
+     - Use \`update\` to mutate element text, \`array.items\` / \`pointers\`, \`code-block.highlightLines\`, or sub-anchors (\`"tbl.cell_0_1"\`, \`"code1.line_3"\`, \`"stk.item_i2"\`).
+     - Default transition is \`"morph"\` (Magic Move). Configure \`playback: { transition, focusPersistence: "step" | "persist", highlightPersistence: "step" | "persist", poster: "last" | "first" | number, autoplay: false | "inview" }\`.
+     - Use \`effects\` (\`{ travel: edgeId, token: { label, tone } }\`, \`{ pulse: targetId }\`, \`{ draw: edgeId }\`) for transient visual callouts when stepping forward.
 `;
 
 const PRIMITIVE_SHAPE_TYPES = [
@@ -74,6 +87,8 @@ export function getIllustrationJsonSchema(): Record<string, unknown> {
     place: { $ref: "#/$defs/place" },
     layout: { $ref: "#/$defs/layout" },
     style: { $ref: "#/$defs/semanticStyle" },
+    enterAt: { type: "integer", minimum: 0 },
+    exitAt: { type: "integer", minimum: 0 },
   };
 
   const withBase = (
@@ -307,6 +322,49 @@ export function getIllustrationJsonSchema(): Record<string, unknown> {
       },
       ["type", "actors", "messages"]
     ),
+    withBase(
+      {
+        type: { const: "array" },
+        title: { type: "string" },
+        orientation: { enum: [...ARRAY_ORIENTATIONS] },
+        showIndex: { type: "boolean" },
+        emptyText: { type: "string" },
+        items: {
+          type: "array",
+          items: {
+            oneOf: [
+              { type: "string" },
+              {
+                type: "object",
+                required: ["key", "value"],
+                properties: {
+                  key: { type: "string" },
+                  value: { type: "string" },
+                  label: { type: "string" },
+                  tone: { $ref: "#/$defs/tone" },
+                  active: { type: "boolean" },
+                  dimmed: { type: "boolean" },
+                },
+              },
+            ],
+          },
+        },
+        pointers: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["name", "at"],
+            properties: {
+              name: { type: "string" },
+              at: { oneOf: [{ type: "string" }, { type: "integer", minimum: 0 }] },
+              side: { enum: [...CALLOUT_SIDES] },
+              tone: { $ref: "#/$defs/tone" },
+            },
+          },
+        },
+      },
+      ["type", "items"]
+    ),
   ];
 
   return {
@@ -388,6 +446,7 @@ export function getIllustrationJsonSchema(): Record<string, unknown> {
           },
           background: { enum: [...CANVAS_BACKGROUNDS] },
           layout: { $ref: "#/$defs/layout" },
+          align: { enum: [...CANVAS_ALIGNS] },
         },
       },
       style: {
@@ -396,6 +455,24 @@ export function getIllustrationJsonSchema(): Record<string, unknown> {
           preset: { enum: [...PRESET_STYLES] },
           roughness: { type: "number", minimum: 0 },
           fontFamily: { enum: ["sans", "mono"] },
+        },
+      },
+      playback: {
+        type: "object",
+        properties: {
+          transition: { enum: [...STEP_TRANSITION_TYPES] },
+          transitionDuration: { type: "number", minimum: 0 },
+          focusPersistence: { enum: [...STEP_PERSISTENCE_MODES] },
+          highlightPersistence: { enum: [...STEP_PERSISTENCE_MODES] },
+          poster: {
+            oneOf: [
+              { enum: ["last", "first"] },
+              { type: "integer", minimum: 0 },
+            ],
+          },
+          autoplay: { oneOf: [{ type: "boolean" }, { const: "inview" }] },
+          stepDuration: { type: "number", minimum: 200 },
+          loop: { type: "boolean" },
         },
       },
       elements: {
@@ -434,6 +511,8 @@ export function getIllustrationJsonSchema(): Record<string, unknown> {
             tone: { $ref: "#/$defs/tone" },
             strokeStyle: { enum: [...STROKE_STYLES] },
             strokeWidth: { enum: [...STROKE_WIDTHS] },
+            enterAt: { type: "integer", minimum: 0 },
+            exitAt: { type: "integer", minimum: 0 },
             animation: {
               oneOf: [
                 { type: "boolean" },
@@ -445,6 +524,68 @@ export function getIllustrationJsonSchema(): Record<string, unknown> {
                   },
                 },
               ],
+            },
+          },
+        },
+      },
+      steps: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            id: { type: "string" },
+            title: { type: "string" },
+            chapter: { type: "string" },
+            caption: { type: "string" },
+            duration: { type: "number", minimum: 200 },
+            transition: { enum: [...STEP_TRANSITION_TYPES] },
+            timing: {
+              type: "object",
+              properties: {
+                type: { enum: [...STEP_TIMING_CURVES] },
+                duration: { type: "number", minimum: 0 },
+              },
+            },
+            update: {
+              type: "object",
+              additionalProperties: { type: "object" },
+            },
+            add: { type: "array", items: { type: "object" } },
+            remove: { type: "array", items: { type: "string" } },
+            focus: {
+              oneOf: [
+                { type: "null" },
+                { type: "array", items: { type: "string" } },
+              ],
+            },
+            focusPersistence: { enum: [...STEP_PERSISTENCE_MODES] },
+            highlight: {
+              oneOf: [
+                { type: "null" },
+                { type: "array", items: { type: "string" } },
+              ],
+            },
+            highlightPersistence: { enum: [...STEP_PERSISTENCE_MODES] },
+            effects: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  travel: { type: "string" },
+                  pulse: { type: "string" },
+                  draw: { type: "string" },
+                  tone: { $ref: "#/$defs/tone" },
+                  delay: { type: "number", minimum: 0 },
+                  duration: { type: "number", minimum: 0 },
+                  token: {
+                    type: "object",
+                    properties: {
+                      label: { type: "string" },
+                      tone: { $ref: "#/$defs/tone" },
+                    },
+                  },
+                },
+              },
             },
           },
         },
