@@ -1,0 +1,76 @@
+/**
+ * millus VitePress Theme Overrides
+ * Locks brand accent to #1D6FF2 (from assets/logo.svg) and keeps light/dark tokens cohesive.
+ */
+
+:root {
+  --vp-c-brand-1: #1d6ff2;
+  --vp-c-brand-2: #1558cc;
+  --vp-c-brand-3: #1047a8;
+  --vp-c-brand-soft: rgba(29, 111, 242, 0.1);
+
+  --vp-font-family-base: "PingFang SC", "Hiragino Sans GB", "HarmonyOS Sans SC",
+    "SF Pro Display", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+  --vp-font-family-mono: "JetBrains Mono", "SFMono-Regular", ui-monospace, Menlo,
+    Consolas, monospace;
+
+  --millus-page-bg: #f6f8fb;
+  --millus-surface: #ffffff;
+  --millus-surface-subtle: #eef2f8;
+  --millus-border: #dce3ee;
+  --millus-border-strong: #c5d0e0;
+  --millus-ink: #0f172a;
+  --millus-ink-secondary: #475569;
+  --millus-ink-muted: #64748b;
+  --millus-accent: #1d6ff2;
+  --millus-accent-hover: #1558cc;
+  --millus-accent-soft: rgba(29, 111, 242, 0.09);
+  --millus-code-bg: #0f172a;
+  --millus-code-fg: #e2e8f0;
+  --millus-code-muted: #94a3b8;
+  --millus-hl-bg: #ffffff;
+  --millus-hl-fg: #24292f;
+  --millus-hl-header-bg: #eef2f8;
+  --millus-grid-dot: rgba(15, 23, 42, 0.09);
+  --millus-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05),
+    0 8px 24px -12px rgba(15, 23, 42, 0.12);
+  --millus-shadow-md: 0 2px 4px rgba(15, 23, 42, 0.05),
+    0 18px 42px -18px rgba(15, 23, 42, 0.18);
+}
+
+.dark {
+  --vp-c-brand-1: #4c91ff;
+  --vp-c-brand-2: #6aa4ff;
+  --vp-c-brand-3: #8ab8ff;
+  --vp-c-brand-soft: rgba(76, 145, 255, 0.15);
+
+  --millus-page-bg: #0b1120;
+  --millus-surface: #111827;
+  --millus-surface-subtle: #172136;
+  --millus-border: #1f2d45;
+  --millus-border-strong: #2e405f;
+  --millus-ink: #f1f5f9;
+  --millus-ink-secondary: #cbd5e1;
+  --millus-ink-muted: #94a3b8;
+  --millus-accent: #4c91ff;
+  --millus-accent-hover: #6aa4ff;
+  --millus-accent-soft: rgba(76, 145, 255, 0.14);
+  --millus-code-bg: #070b14;
+  --millus-code-fg: #e2e8f0;
+  --millus-code-muted: #7c8ea8;
+  --millus-hl-bg: #161b22;
+  --millus-hl-fg: #adbac7;
+  --millus-hl-header-bg: #1c2331;
+  --millus-grid-dot: rgba(148, 163, 184, 0.14);
+  --millus-shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.28);
+  --millus-shadow-md: 0 18px 42px -16px rgba(0, 0, 0, 0.52);
+}
+
+/* Remove VitePress page padding when rendering full-bleed Landing / Playground */
+.millus-fullpage .VPPage {
+  padding: 0;
+}
+
+.vp-doc ai-illustration {
+  margin: 1.5rem 0;
+}
