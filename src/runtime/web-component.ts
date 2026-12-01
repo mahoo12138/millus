@@ -381,6 +381,7 @@ export class AiIllustrationElement extends BaseHTMLElement {
   private activeTransition?: ActiveTransitionHandle;
   private autoplayTimer?: ReturnType<typeof setTimeout>;
   private playing = false;
+  private autoplayTriggered = false;
   private isInView = true;
   private intersectionObserver?: IntersectionObserver;
   private visibilityHandler?: () => void;
@@ -440,6 +441,7 @@ export class AiIllustrationElement extends BaseHTMLElement {
     }
     this.compiledSteps = null;
     this.hasInitializedStep = false;
+    this.autoplayTriggered = false;
     this.activeStepIndex = 0;
     this.lastRenderKey = "";
     this.render();
@@ -701,7 +703,14 @@ export class AiIllustrationElement extends BaseHTMLElement {
             this.isInView = entry.isIntersecting;
             const mode = this.getAutoplayMode();
             if (entry.isIntersecting) {
-              if (mode === "inview" && !this.playing) {
+              if (
+                mode === "inview" &&
+                !this.playing &&
+                !this.autoplayTriggered &&
+                this.compiledSteps &&
+                this.compiledSteps.totalSteps > 1
+              ) {
+                this.autoplayTriggered = true;
                 this.play();
               } else if (this.playing) {
                 this.scheduleNextAutoplayTick();
@@ -1190,7 +1199,15 @@ export class AiIllustrationElement extends BaseHTMLElement {
     this.syncOpenLightbox();
     this.bindInteractiveEvents();
 
-    if (isStepped && this.getAutoplayMode() === "always" && !this.playing) {
+    const autoplayMode = this.getAutoplayMode();
+    if (
+      isStepped &&
+      !this.playing &&
+      !this.autoplayTriggered &&
+      (autoplayMode === "always" ||
+        (autoplayMode === "inview" && this.isInView))
+    ) {
+      this.autoplayTriggered = true;
       this.play();
     }
   }

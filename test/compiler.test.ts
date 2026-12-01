@@ -2067,4 +2067,12 @@ describe("Step Explainer: Fixed canvas, Array primitive, Magic Move diff & Timin
       `20-step x 30-node stepped compilation took ${elapsedMs.toFixed(1)}ms (budget < 500ms)`
     );
   });
+
+  it("handles reactive Proxy-wrapped specs safely without throwing DataCloneError", () => {
+    const raw = loadExampleSpec("request_steps");
+    const proxySpec = new Proxy(raw, {});
+    const compiled = compileSteppedIllustration(proxySpec, lightTheme);
+    assert.equal(compiled.totalSteps, 5);
+    assert.ok(compiled.scenes[0].nodes.length >= 1);
+  });
 });

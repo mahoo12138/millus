@@ -56,7 +56,13 @@ export interface TraceRecorder {
 }
 
 function cloneJson<T>(val: T): T {
-  if (typeof structuredClone === "function") return structuredClone(val);
+  if (typeof structuredClone === "function") {
+    try {
+      return structuredClone(val);
+    } catch {
+      // Fallback for reactive Proxy objects
+    }
+  }
   return JSON.parse(JSON.stringify(val)) as T;
 }
 

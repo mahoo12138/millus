@@ -116,7 +116,11 @@ export interface StepSceneDiff {
 
 function deepClone<T>(val: T): T {
   if (typeof structuredClone === "function") {
-    return structuredClone(val);
+    try {
+      return structuredClone(val);
+    } catch {
+      // Fallback for reactive Proxy objects (e.g. Vue 3 ref / MobX / Immer)
+    }
   }
   return JSON.parse(JSON.stringify(val)) as T;
 }
