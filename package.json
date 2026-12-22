@@ -1,6 +1,6 @@
 {
   "name": "millus",
-  "version": "0.1.0-alpha.1",
+  "version": "0.2.0",
   "description": "millus — AI-driven, theme-reactive technical illustration framework and Web Component runtime for Markdown/MDX blogs",
   "type": "module",
   "main": "./dist/index.js",
