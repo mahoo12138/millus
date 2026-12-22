@@ -7,6 +7,8 @@
  */
 
 import type {
+  ArrayItemSpec,
+  ArrayPointerSpec,
   CodeBlockElementSpec,
   ElementSpec,
   IllustrationSpec,
@@ -14,12 +16,15 @@ import type {
   SemanticTone,
   SequenceElementSpec,
   StepAddItemSpec,
+  StepDeltaOpSpec,
   StepEffectSpec,
   StepPersistenceMode,
   StepSpec,
   StepTimingSpec,
   StepTransitionType,
+  TableCellInput,
 } from "../schema/spec.ts";
+import { serializeSpecToDsl } from "../dsl/index.ts";
 
 export interface StepBuilder {
   id(id: string): StepBuilder;
@@ -29,6 +34,12 @@ export interface StepBuilder {
   duration(ms: number): StepBuilder;
   transition(type: StepTransitionType, timing?: StepTimingSpec): StepBuilder;
   update(targetId: string, patch: Record<string, unknown>): StepBuilder;
+  op(delta: StepDeltaOpSpec): StepBuilder;
+  push(targetId: string, item: string | ArrayItemSpec): StepBuilder;
+  unshift(targetId: string, item: string | ArrayItemSpec): StepBuilder;
+  pop(targetId: string): StepBuilder;
+  ptr(targetId: string, pointer: ArrayPointerSpec): StepBuilder;
+  appendRow(targetId: string, row: TableCellInput[]): StepBuilder;
   add(...items: StepAddItemSpec[]): StepBuilder;
   remove(...ids: string[]): StepBuilder;
   focus(targets: string[] | null, persistence?: StepPersistenceMode): StepBuilder;
@@ -52,6 +63,9 @@ export interface TraceRecorder {
   step(caption: string, build?: (s: StepBuilder) => void): TraceRecorder;
   step(spec: StepSpec): TraceRecorder;
   toSpec(): IllustrationSpec;
+  /** Emits compact, streaming-first Millus DSL (`.mil`) */
+  toDsl(): string;
+  /** @deprecated Prefer `toDsl()` or `toSpec()` */
   toJson(indent?: number): string;
 }
 
@@ -104,6 +118,10 @@ export function createTrace(
         if (!st.effects) st.effects = [];
         return st.effects;
       };
+      const ensureOps = () => {
+        if (!st.ops) st.ops = [];
+        return st.ops;
+      };
 
       const builder: StepBuilder = {
         id(v) {
@@ -134,6 +152,42 @@ export function createTrace(
         update(targetId, patch) {
           const u = ensureUpdate();
           u[targetId] = { ...(u[targetId] || {}), ...cloneJson(patch) };
+          return builder;
+        },
+        op(delta) {
+          ensureOps().push(cloneJson(delta));
+          return builder;
+        },
+        push(targetId, item) {
+          ensureOps().push({ op: "push", target: targetId, item: cloneJson(item) });
+          return builder;
+        },
+        unshift(targetId, item) {
+          ensureOps().push({
+            op: "unshift",
+            target: targetId,
+            item: cloneJson(item),
+          });
+          return builder;
+        },
+        pop(targetId) {
+          ensureOps().push({ op: "pop", target: targetId });
+          return builder;
+        },
+        ptr(targetId, pointer) {
+          ensureOps().push({
+            op: "setPointer",
+            target: targetId,
+            pointer: cloneJson(pointer),
+          });
+          return builder;
+        },
+        appendRow(targetId, row) {
+          ensureOps().push({
+            op: "appendRow",
+            target: targetId,
+            row: cloneJson(row),
+          });
           return builder;
         },
         add(...items) {
@@ -201,6 +255,10 @@ export function createTrace(
       }
       out.steps = cloneJson(steps);
       return out;
+    },
+
+    toDsl(): string {
+      return serializeSpecToDsl(recorder.toSpec());
     },
 
     toJson(indent = 2): string {

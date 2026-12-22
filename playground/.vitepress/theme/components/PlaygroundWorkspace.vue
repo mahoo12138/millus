@@ -6,9 +6,12 @@ import {
   compileSteppedIllustration,
   computeSafePngExportScale,
   hasStepsSpec,
+  isMillusDslText,
   parseIllustrationSpecText,
+  parseMillusDsl,
   renderSceneGraphToSvgString,
   resolveThemeTokens,
+  serializeSpecToDsl,
   validateIllustrationSpec,
   type IllustrationSpec,
   type PresetStyle,
@@ -30,9 +33,11 @@ type EmbedKind = "html" | "markdown";
 const { isDark } = useData();
 
 // ==================== Example & Editor State ====================
-const selectedKey = ref<string>("leetcode_steps");
+const selectedKey = ref<string>("cache_sim_ui");
 const editorText = ref<string>("");
-const editorLang = ref<"json" | "yaml">("json");
+const editorLang = ref<"millus" | "yaml" | "json">("millus");
+const isSimulatingStream = ref<boolean>(false);
+let streamTimer: ReturnType<typeof setInterval> | undefined;
 const activeSpec = shallowRef<IllustrationSpec | null>(null);
 const cursorPos = ref({ line: 1, col: 1 });
 const leftTab = ref<LeftTab>("spec");
@@ -99,6 +104,18 @@ const currentEntry = computed<ExampleEntry>(
   () => EXAMPLE_MAP[selectedKey.value] || EXAMPLES[0]
 );
 
+const filteredInteractiveExamples = computed(() => {
+  const q = exampleQuery.value.trim().toLowerCase();
+  return EXAMPLES.filter(
+    (e) =>
+      e.category === "interactive" &&
+      (!q ||
+        e.shortName.toLowerCase().includes(q) ||
+        e.description.toLowerCase().includes(q) ||
+        e.tags.some((t) => t.toLowerCase().includes(q)))
+  );
+});
+
 const filteredSteppedExamples = computed(() => {
   const q = exampleQuery.value.trim().toLowerCase();
   return EXAMPLES.filter(
@@ -154,10 +171,15 @@ const activeStepRawPatch = computed(() => {
 const embedCode = computed(() => {
   const cleanText = editorText.value.trim();
   if (embedKind.value === "markdown") {
-    return `\`\`\`illustration\n${cleanText}\n\`\`\``;
+    const fenceLang = editorLang.value === "millus" ? "millus" : "illustration";
+    return `\`\`\`${fenceLang}\n${cleanText}\n\`\`\``;
   }
   const mime =
-    editorLang.value === "yaml" ? "application/yaml" : "application/json";
+    editorLang.value === "millus"
+      ? "text/millus"
+      : editorLang.value === "yaml"
+      ? "application/yaml"
+      : "application/json";
   const indented = cleanText
     .split("\n")
     .map((l) => `    ${l}`)
@@ -185,9 +207,10 @@ function showToast(msg: string) {
   }, 2000);
 }
 
-function detectLanguage(raw: string): "json" | "yaml" {
+function detectLanguage(raw: string): "millus" | "yaml" | "json" {
   const trimmed = raw.trim();
   if (trimmed.startsWith("{") || trimmed.startsWith("[")) return "json";
+  if (isMillusDslText(trimmed)) return "millus";
   return "yaml";
 }
 
@@ -285,47 +308,101 @@ function syncUrlQuery() {
   window.history.replaceState({}, "", url.toString());
 }
 
+function stopStreamSimulation() {
+  if (streamTimer) {
+    clearInterval(streamTimer);
+    streamTimer = undefined;
+  }
+  if (isSimulatingStream.value) {
+    isSimulatingStream.value = false;
+    demoRef.value?.endStream();
+  }
+}
+
+function simulateLiveStream() {
+  if (isSimulatingStream.value) {
+    stopStreamSimulation();
+    showToast("已结束流式预览");
+    return;
+  }
+  let dslSource = editorText.value;
+  if (editorLang.value !== "millus") {
+    try {
+      const parsed = parseIllustrationSpecText(dslSource) as IllustrationSpec;
+      dslSource = serializeSpecToDsl(parsed);
+    } catch {
+      showToast("请先修复当前语法错误再运行流式预览");
+      return;
+    }
+  }
+  const lines = dslSource.split(/\r?\n/);
+  if (lines.length === 0) return;
+
+  isSimulatingStream.value = true;
+  demoRef.value?.beginStream();
+  let lineIdx = 0;
+
+  streamTimer = setInterval(() => {
+    if (lineIdx >= lines.length) {
+      stopStreamSimulation();
+      showToast("流式增量编译完成");
+      return;
+    }
+    const line = lines[lineIdx++];
+    demoRef.value?.appendStreamChunk(`${line}\n`);
+  }, 55);
+}
+
 function loadExampleByKey(key: string, overridePreset?: PresetStyle) {
+  stopStreamSimulation();
   const entry = EXAMPLE_MAP[key] || EXAMPLES[0];
   selectedKey.value = entry.key;
   activePreset.value = overridePreset || entry.defaultPreset || "clean";
   activeStepIdx.value = 0;
-  editorLang.value = "json";
-  const text = JSON.stringify(entry.spec, null, 2);
+  editorLang.value = "millus";
+  const text = entry.dsl;
   editorText.value = text;
   exampleMenuOpen.value = false;
   diagnosticsOpen.value = false;
+  demoRef.value?.resetState();
   evaluateEditorSource(text);
   syncUrlQuery();
 }
 
 function handleEditorChange(val: string) {
+  stopStreamSimulation();
   editorText.value = val;
   evaluateEditorSource(val);
 }
 
-function switchSourceFormat(target: "json" | "yaml") {
+function switchSourceFormat(target: "millus" | "yaml" | "json") {
   if (target === editorLang.value) return;
+  stopStreamSimulation();
   try {
-    const parsed = parseIllustrationSpecText(editorText.value);
+    const parsed = parseIllustrationSpecText(editorText.value) as IllustrationSpec;
     const nextText =
-      target === "yaml"
+      target === "millus"
+        ? serializeSpecToDsl(parsed)
+        : target === "yaml"
         ? serializeSpecToYaml(parsed)
         : JSON.stringify(parsed, null, 2);
     editorLang.value = target;
     editorText.value = nextText;
     evaluateEditorSource(nextText);
-    showToast(`已切换为 ${target.toUpperCase()} 格式`);
+    showToast(`已切换为 ${target === "millus" ? "Millus DSL" : target.toUpperCase()} 格式`);
   } catch {
     showToast("请先修复当前语法错误后再转换格式");
   }
 }
 
 function formatEditorSource() {
+  stopStreamSimulation();
   try {
-    const parsed = parseIllustrationSpecText(editorText.value);
+    const parsed = parseIllustrationSpecText(editorText.value) as IllustrationSpec;
     const formatted =
-      editorLang.value === "yaml"
+      editorLang.value === "millus"
+        ? serializeSpecToDsl(parsed)
+        : editorLang.value === "yaml"
         ? serializeSpecToYaml(parsed)
         : JSON.stringify(parsed, null, 2);
     editorText.value = formatted;
@@ -337,12 +414,21 @@ function formatEditorSource() {
 }
 
 function insertSnippet(snippetId: string) {
+  stopStreamSimulation();
   const snip = EDITOR_SNIPPETS.find((s) => s.id === snippetId);
   if (!snip) return;
-  const payload =
-    editorLang.value === "yaml"
-      ? serializeSpecToYaml(JSON.parse(snip.json))
-      : snip.json;
+  let payload = snip.dsl;
+  if (editorLang.value !== "millus") {
+    try {
+      const asSpec = parseMillusDsl(snip.dsl);
+      payload =
+        editorLang.value === "yaml"
+          ? serializeSpecToYaml(asSpec)
+          : JSON.stringify(asSpec, null, 2);
+    } catch {
+      payload = snip.dsl;
+    }
+  }
   editorRef.value?.insertAtCursor(`\n${payload}\n`);
   snippetMenuOpen.value = false;
   showToast(`已插入「${snip.label}」片段`);
@@ -385,8 +471,8 @@ async function copyShareLink() {
     const url = new URL(window.location.href);
     url.searchParams.set("example", selectedKey.value);
     url.searchParams.set("preset", activePreset.value);
-    const defaultJson = JSON.stringify(currentEntry.value.spec, null, 2);
-    if (editorText.value.trim() !== defaultJson.trim()) {
+    const defaultDsl = currentEntry.value.dsl;
+    if (editorText.value.trim() !== defaultDsl.trim()) {
       const encoded = encodeSpecToBase64Url(editorText.value);
       if (encoded.length < 18000) {
         url.hash = `spec=${encoded}`;
@@ -528,11 +614,12 @@ onMounted(() => {
   }
 
   const initialKey =
-    paramExample && EXAMPLE_MAP[paramExample] ? paramExample : "leetcode_steps";
+    paramExample && EXAMPLE_MAP[paramExample] ? paramExample : "cache_sim_ui";
   loadExampleByKey(initialKey, validPreset);
 });
 
 onBeforeUnmount(() => {
+  stopStreamSimulation();
   document.removeEventListener("click", closeAllMenus);
   if (toastTimer) clearTimeout(toastTimer);
 });
@@ -584,6 +671,29 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="popover-scroll">
+              <div v-if="filteredInteractiveExamples.length" class="popover-group">
+                <div class="popover-group-title">交互式仿真沙盘 (Intelligent UI)</div>
+                <button
+                  v-for="item in filteredInteractiveExamples"
+                  :key="item.key"
+                  type="button"
+                  class="example-row"
+                  :class="{ 'is-selected': item.key === selectedKey }"
+                  @click="loadExampleByKey(item.key)"
+                >
+                  <div class="example-row-top">
+                    <span class="example-row-name">{{ item.shortName }}</span>
+                    <span class="example-row-badge">交互沙盘</span>
+                  </div>
+                  <span class="example-row-desc">{{ item.description }}</span>
+                  <div class="example-row-tags">
+                    <span v-for="t in item.tags" :key="t" class="mini-tag">{{
+                      t
+                    }}</span>
+                  </div>
+                </button>
+              </div>
+
               <div v-if="filteredSteppedExamples.length" class="popover-group">
                 <div class="popover-group-title">逐步讲解动画</div>
                 <button
@@ -815,10 +925,11 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="lang-btn"
-                :class="{ 'is-active': editorLang === 'json' }"
-                @click="switchSourceFormat('json')"
+                :class="{ 'is-active': editorLang === 'millus' }"
+                title="流式高密度 Millus DSL (推荐)"
+                @click="switchSourceFormat('millus')"
               >
-                JSON
+                DSL
               </button>
               <button
                 type="button"
@@ -828,7 +939,26 @@ onBeforeUnmount(() => {
               >
                 YAML
               </button>
+              <button
+                type="button"
+                class="lang-btn"
+                :class="{ 'is-active': editorLang === 'json' }"
+                title="底层 AST IR (向后兼容)"
+                @click="switchSourceFormat('json')"
+              >
+                IR
+              </button>
             </div>
+
+            <button
+              type="button"
+              class="mini-tool-btn"
+              :class="{ 'is-active': isSimulatingStream }"
+              title="模拟大模型逐行流式生成与增量 Magic Move 生长"
+              @click="simulateLiveStream"
+            >
+              {{ isSimulatingStream ? "⏹ 停止流" : "⚡ 流式预览" }}
+            </button>
 
             <div class="menu-anchor" data-menu-root>
               <button

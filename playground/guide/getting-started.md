@@ -1,6 +1,6 @@
 # 快速开始
 
-**millus** 是一套零运行时依赖的声明式技术插画编译器与 `<ai-illustration>` Web Component，专为 Markdown / MDX 技术博客打造。只需编写结构化的 `IllustrationSpec`（支持标准 JSON、宽松 JSON 与 YAML），即可自动完成布局求解、正交避障路由、宿主主题适配与 Magic Move 逐步讲解。
+**millus** 是一套零运行时依赖的声明式技术插画编译器与 `<ai-illustration>` Web Component，专为 Markdown / MDX 技术博客打造。只需编写面向流式优化的 **Millus DSL**（无需冗长 JSON 括号，每一行即一条完整语义），即可自动完成布局求解、正交避障路由、宿主主题适配、Magic Move 逐步讲解与可交互仿真控制。
 
 ## 方式一：在浏览器中直接使用 Web Component
 
@@ -10,19 +10,14 @@
 <script type="module" src="https://mahoo12138.github.io/millus/millus.bundle.js"></script>
 
 <ai-illustration preset="clean" responsive="reflow">
-  <script type="application/json">
-    {
-      "title": "Request Pipeline",
-      "elements": [
-        { "id": "client", "type": "card", "title": "Client", "icon": "globe", "style": { "tone": "primary", "variant": "soft" } },
-        { "id": "api", "type": "card", "title": "API Gateway", "icon": "server", "place": { "rightOf": "client", "gap": 64, "align": "center" }, "style": { "tone": "accent", "variant": "soft" } },
-        { "id": "db", "type": "cylinder", "label": "PostgreSQL", "place": { "rightOf": "api", "gap": 64, "align": "center" }, "style": { "tone": "success", "variant": "soft" } }
-      ],
-      "connections": [
-        { "from": "client@right", "to": "api@left", "label": "HTTPS", "routing": "orthogonal", "animation": { "type": "flow" } },
-        { "from": "api@right", "to": "db@left", "label": "SQL", "routing": "orthogonal" }
-      ]
-    }
+  <script type="text/millus">
+    title "Request Pipeline"
+    card client "Client" icon=globe tone=primary/soft
+    card api "API Gateway" icon=server @rightOf(client, 64, center) tone=accent/soft
+    cylinder db "PostgreSQL" @rightOf(api, 64, center) tone=success/soft
+
+    client@right -> api@left: "HTTPS" orthogonal anim=flow
+    api@right -> db@left: "SQL" orthogonal
   </script>
 </ai-illustration>
 ```

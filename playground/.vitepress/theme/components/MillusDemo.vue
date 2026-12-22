@@ -17,6 +17,10 @@ type AiIllHost = HTMLElement & {
   prev?: () => void;
   play?: () => void;
   pause?: () => void;
+  beginStream?: () => void;
+  appendStreamChunk?: (chunk: string) => void;
+  endStream?: () => void;
+  resetState?: () => void;
   currentStep?: number;
   stepCount?: number;
 };
@@ -24,7 +28,7 @@ type AiIllHost = HTMLElement & {
 const props = withDefaults(
   defineProps<{
     example?: string;
-    spec?: IllustrationSpec | Record<string, unknown> | null;
+    spec?: IllustrationSpec | string | Record<string, unknown> | null;
     preset?: PresetStyle;
     responsive?: "reflow" | "scale";
     toolbar?: boolean;
@@ -127,6 +131,10 @@ defineExpose({
   prev: () => hostEl.value?.prev?.(),
   play: () => hostEl.value?.play?.(),
   pause: () => hostEl.value?.pause?.(),
+  beginStream: () => hostEl.value?.beginStream?.(),
+  appendStreamChunk: (chunk: string) => hostEl.value?.appendStreamChunk?.(chunk),
+  endStream: () => hostEl.value?.endStream?.(),
+  resetState: () => hostEl.value?.resetState?.(),
   getHostEl: () => hostEl.value,
 });
 

@@ -1,0 +1,107 @@
+title "LeetCode 42. 接雨水 — 单调递减栈逐步演进图解"
+canvas dots pad=32 align=center
+playback morph 520ms stepDuration=2800ms focus=step highlight=step poster=last
+
+array heights "输入柱高数组 height[]" horizontal index=true tone=primary shadow=sm:
+  item h0 "0" label="h=0"
+  item h1 "2" label="h=2"
+  item h2 "1" label="h=1"
+  item h3 "0" label="h=0"
+  item h4 "3" label="h=3"
+  item h5 "1" label="h=1"
+  ptr i -> h0 bottom tone=primary
+
+badge water_badge "累计接雨水 ans = 0" icon=activity @rightOf(heights, 32, center) tone=info/soft
+
+code trap_code "trap_rain_water.ts — O(n) 单调栈" lang=ts highlight=[1] @below(heights, 36, start) tone=primary shadow=sm:
+  ~~~
+  for (let i = 0; i < h.length; i++) {
+    while (stk.length && h[i] > h[stk.at(-1)!]) {
+      const bot = stk.pop()!;
+      if (!stk.length) break;
+      const left = stk.at(-1)!;
+      const w = i - left - 1;
+      const dh = Math.min(h[left], h[i]) - h[bot];
+      ans += w * dh;
+    }
+    stk.push(i);
+  }
+  ~~~
+
+array mono_stk "单调递减栈 stk (存下标)" vertical index=false empty="(栈空)" @rightOf(trap_code, 56, start) tone=accent shadow=sm
+
+table trace_table "按层蓄水结算记录" @below(mono_stk, 28, start) tone=success/outlined enter=3:
+  headers ["轮次", "谷底 bot", "左墙 left", "宽 w × 深 dh", "新增水量"]
+  row ["第 1 轮", "idx=3 (h=0)", "idx=2 (h=1)", "1 × 1", "+1"(tone=success)]
+
+e_scan_stk: trap_code.line_10@right -> mono_stk@left: "push(i)" orthogonal tone=accent
+e_pop_calc: trap_code.line_8@right -> trace_table@left: "累加 w × dh" orthogonal tone=success enter=3
+
+step init "初始扫描 i=0 (h=0)，栈为空，直接将下标 0 压入单调栈。" chapter="单调入栈":
+  patch heights.item_h0 tone=primary active=true
+  patch trap_code highlightLines=[10]
+  mono_stk.unshift(i0 "idx=0" label="h=0" tone=primary active)
+  mono_stk.ptr(top -> i0 right tone=accent)
+  highlight trap_code.line_10, mono_stk.item_i0
+  travel e_scan_stk "i=0" tone=primary
+
+step push_decreasing "i=1 弹出无左墙的 idx=0 后入栈；接着 i=2(h=1)、i=3(h=0) 严格递减，依次压栈形成凹槽。" chapter="单调入栈":
+  heights.reset(active=false)
+  patch heights.item_h0 dimmed=true
+  patch heights.item_h1 tone=accent
+  patch heights.item_h2 tone=accent
+  patch heights.item_h3 tone=primary active=true
+  heights.ptr(i -> h3 bottom tone=primary)
+  mono_stk.clear()
+  mono_stk.push(i3 "idx=3" label="h=0" tone=primary active)
+  mono_stk.push(i2 "idx=2" label="h=1" tone=accent)
+  mono_stk.push(i1 "idx=1" label="h=2" tone=accent)
+  mono_stk.ptr(top -> i3 right tone=accent)
+  travel e_scan_stk "i=3" tone=accent
+
+step hit_right_wall "指针右移到 i=4 (h=3)！h[4] > 栈顶 h[3]=0，打破单调递减，触发 while 弹栈循环。" chapter="遇到右墙":
+  heights.reset(active=false)
+  patch heights.item_h3 tone=warning
+  patch heights.item_h4 tone=danger active=true
+  heights.ptr(i -> h4 bottom tone=danger)
+  patch trap_code highlightLines=[2]
+  patch mono_stk.item_i3 tone=warning active=true
+  mono_stk.ptr(top -> i3 right tone=warning)
+  focus heights, trap_code.line_2, mono_stk
+  pulse heights.item_h4 tone=danger
+
+step pop_round_1 "第 1 轮弹栈：弹出谷底 bot=3(h=0)，新栈顶 left=2(h=1)，宽 w=1 × 水深 dh=1 → 蓄水 +1！" chapter="按层结算":
+  patch trap_code highlightLines=[3, 5, 6, 7, 8]
+  mono_stk.shift()
+  patch mono_stk.item_i2 tone=warning active=true
+  mono_stk.ptr(top -> i2 right tone=warning)
+  patch water_badge text="累计接雨水 ans = 1" tone=success/soft
+  highlight trace_table.cell_0_4, water_badge
+  travel e_pop_calc "+1" tone=success
+  pulse water_badge tone=success delay=450ms
+
+step pop_round_2 "第 2 轮弹栈：h[4]=3 仍大于栈顶 h[2]=1！弹出 bot=2，左墙 left=1(h=2)，宽 w=2 × 水深 dh=1 → 再蓄水 +2！" chapter="按层结算":
+  mono_stk.shift()
+  patch mono_stk.item_i1 tone=warning active=true
+  mono_stk.ptr(top -> i1 right tone=warning)
+  trace_table.appendRow(["第 2 轮", "idx=2 (h=1)", "idx=1 (h=2)", "2 × 1", "+2 (累计 3)"(tone=success)])
+  patch water_badge text="累计接雨水 ans = 3" tone=success/filled
+  highlight trace_table.cell_1_4, water_badge
+  travel e_pop_calc "+2" tone=success
+  pulse water_badge tone=success delay=450ms
+
+step push_wall_finish "弹出 idx=1 后栈空（无左挡板，break），将新高墙 i=4(h=3) 压入栈底，继续向右扫描。" chapter="收敛入栈":
+  heights.reset(active=false)
+  patch heights.item_h1 dimmed=true
+  patch heights.item_h2 dimmed=true
+  patch heights.item_h3 dimmed=true
+  patch heights.item_h4 tone=success active=true
+  heights.ptr(i -> h5 bottom tone=primary)
+  patch trap_code highlightLines=[4, 10]
+  mono_stk.clear()
+  mono_stk.push(i5 "idx=5" label="h=1" tone=primary)
+  mono_stk.push(i4 "idx=4" label="h=3" tone=success active)
+  mono_stk.ptr(top -> i5 right tone=primary)
+  add:
+    callout summary_callout "每个下标最多入栈 1 次、出栈 1 次，总时间复杂度严格 O(n)！" -> mono_stk side=top tone=success
+  pulse summary_callout tone=success

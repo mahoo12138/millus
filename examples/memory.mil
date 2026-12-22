@@ -1,0 +1,17 @@
+title "Linux sendfile 零拷贝内存与 DMA 传输图解"
+canvas grid pad=32
+
+terminal cli_term "user-space-shell":
+  line prompt="$" cmd="strace -e sendfile ./http-server"
+  > "sendfile(fd_out=4, fd_in=3, NULL, 65536) = 65536" tone=success
+  > "0 CPU copy between user & kernel buffers!" tone=accent
+
+table kernel_buf "Kernel Page Cache (环形描述符)" @rightOf(cli_term, 52, center) tone=primary/outlined:
+  headers ["Offset", "Page Frame", "DMA Flag"]
+  row ["0x0000", "skb_frag_t[0]"(tone=primary), "DMA_MAPPED"]
+  row ["0x4000", "skb_frag_t[1]"(tone=accent), "ZERO_COPY"]
+
+card nic_card "NIC TX Ring Buffer" icon=server badge="Hardware DMA" body="网卡 DMA 引擎直接按物理页描述符读取发送" @below(kernel_buf, 36, center) tone=accent/soft shadow=md
+
+cli_term.line_2@right -> kernel_buf.cell_0_1@left: "系统调用陷入内核" curved tone=primary anim=pulse
+kernel_buf.cell_1_1@bottom -> nic_card@top: "SG-DMA 散列聚合直传" orthogonal tone=accent anim=bidirectional/fast

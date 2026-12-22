@@ -2,6 +2,8 @@
  * millus - Schema & SceneGraph Type Definitions
  */
 
+import { isMillusDslText, parseMillusDsl } from "../dsl/index.ts";
+
 export type SemanticTone =
   | "neutral"
   | "primary"
@@ -26,6 +28,65 @@ export type StepTransitionType = "morph" | "fade" | "cut";
 export type StepTimingCurve = "spring" | "ease" | "linear";
 export type StepPersistenceMode = "step" | "persist";
 export type ArrayOrientation = "horizontal" | "vertical";
+export type StateValue = string | number | boolean;
+export type StateRecord = Record<string, StateValue>;
+
+export interface ControlOptionSpec {
+  value: string;
+  label: string;
+}
+
+export interface TabsControlSpec {
+  id: string;
+  type: "tabs" | "select";
+  label?: string;
+  options: Array<string | ControlOptionSpec>;
+  default?: string;
+}
+
+export interface SliderControlSpec {
+  id: string;
+  type: "slider";
+  label?: string;
+  min: number;
+  max: number;
+  step?: number;
+  default?: number;
+  unit?: string;
+}
+
+export interface ToggleControlSpec {
+  id: string;
+  type: "toggle";
+  label?: string;
+  default?: boolean;
+}
+
+export interface ActionControlSpec {
+  id: string;
+  type: "action";
+  label: string;
+  tone?: SemanticTone;
+  set?: Record<string, StateValue>;
+  toggle?: string;
+  gotoStep?: number | string;
+  effects?: StepEffectSpec[];
+  emit?: string;
+}
+
+export type ControlSpec =
+  | TabsControlSpec
+  | SliderControlSpec
+  | ToggleControlSpec
+  | ActionControlSpec;
+
+export interface NodeActionSpec {
+  set?: Record<string, StateValue>;
+  toggle?: string;
+  gotoStep?: number | string;
+  effects?: StepEffectSpec[];
+  emit?: string;
+}
 
 export interface SemanticStyleSpec {
   tone?: SemanticTone;
@@ -69,6 +130,10 @@ export interface BaseElementSpec {
   enterAt?: number;
   /** 0-based step index when this element exits layout (half-open [enterAt, exitAt)) */
   exitAt?: number;
+  /** Safe boolean expression evaluated against reactive control state */
+  when?: string;
+  /** Interactive action triggered when the user clicks this node on the canvas */
+  onClick?: NodeActionSpec;
 }
 
 export interface RectElementSpec extends BaseElementSpec {
@@ -220,6 +285,8 @@ export interface ArrayItemSpec {
   tone?: SemanticTone;
   active?: boolean;
   dimmed?: boolean;
+  activeWhen?: string;
+  dimmedWhen?: string;
 }
 
 export interface ArrayPointerSpec {
@@ -283,6 +350,8 @@ export interface ConnectionSpec {
   enterAt?: number;
   /** 0-based step index when this connection exits layout (half-open [enterAt, exitAt)) */
   exitAt?: number;
+  /** Safe boolean expression evaluated against reactive control state */
+  when?: string;
 }
 
 export interface StepTimingSpec {
@@ -336,6 +405,63 @@ export type StepAddElementSpec = ElementSpec & {
 
 export type StepAddItemSpec = StepAddElementSpec | ConnectionSpec;
 
+export type StepDeltaOpSpec =
+  | {
+      op: "push" | "unshift";
+      target: string;
+      item: string | ArrayItemSpec;
+    }
+  | {
+      op: "pop" | "shift" | "clear";
+      target: string;
+    }
+  | {
+      op: "removeItem";
+      target: string;
+      key: string;
+    }
+  | {
+      op: "swap";
+      target: string;
+      keyA: string;
+      keyB: string;
+    }
+  | {
+      op: "resetItems";
+      target: string;
+      patch: Partial<Pick<ArrayItemSpec, "active" | "dimmed" | "tone">>;
+    }
+  | {
+      op: "setPointer";
+      target: string;
+      pointer: ArrayPointerSpec;
+    }
+  | {
+      op: "removePointer";
+      target: string;
+      name: string;
+    }
+  | {
+      op: "appendRow";
+      target: string;
+      row: TableCellInput[];
+    }
+  | {
+      op: "removeRow";
+      target: string;
+      index?: number;
+    }
+  | {
+      op: "appendLine";
+      target: string;
+      line: string | TerminalLineSpec;
+    }
+  | {
+      op: "appendMessage";
+      target: string;
+      message: SequenceMessageSpec;
+    };
+
 export interface StepSpec {
   id?: string;
   title?: string;
@@ -344,7 +470,9 @@ export interface StepSpec {
   duration?: number;
   transition?: StepTransitionType;
   timing?: StepTimingSpec;
+  when?: string;
   update?: Record<string, Record<string, unknown>>;
+  ops?: StepDeltaOpSpec[];
   add?: StepAddItemSpec[];
   remove?: string[];
   focus?: string[] | null;
@@ -355,7 +483,7 @@ export interface StepSpec {
 }
 
 export interface IllustrationSpec {
-  version?: "1.0";
+  version?: "1.0" | "2.0";
   title?: string;
   canvas?: {
     width?: number | "auto";
@@ -371,6 +499,7 @@ export interface IllustrationSpec {
     fontFamily?: "sans" | "mono";
   };
   playback?: PlaybackSpec;
+  controls?: ControlSpec[];
   elements: ElementSpec[];
   connections?: ConnectionSpec[];
   steps?: StepSpec[];
@@ -522,6 +651,7 @@ export interface SceneNode {
   decorations: PrimitiveDecoration[];
   subAnchors: SubAnchorRenderItem[];
   children: SceneNode[];
+  clickable?: boolean;
 }
 
 export interface SceneEdge {
@@ -769,6 +899,17 @@ export const ARRAY_ORIENTATIONS: readonly ArrayOrientation[] = [
 ] as const;
 export const VALID_ARRAY_ORIENTATIONS: ReadonlySet<string> = new Set<string>(
   ARRAY_ORIENTATIONS
+);
+
+export const CONTROL_TYPES = [
+  "tabs",
+  "select",
+  "slider",
+  "toggle",
+  "action",
+] as const;
+export const VALID_CONTROL_TYPES: ReadonlySet<string> = new Set<string>(
+  CONTROL_TYPES
 );
 
 export const MAX_ILLUSTRATION_STEPS = 128;
@@ -1405,8 +1546,8 @@ function parseYamlSubset(raw: string): unknown {
 }
 
 /**
- * Parses an IllustrationSpec string in strict JSON, loose JSON (with comments / trailing commas /
- * single quotes / unquoted keys), or YAML format.
+ * Parses an IllustrationSpec string in Millus DSL (default primary format),
+ * or falls back to legacy YAML / JSON IR for backward compatibility.
  */
 export function parseIllustrationSpecText(raw: string): unknown {
   let trimmed = (raw || "").trim();
@@ -1414,11 +1555,25 @@ export function parseIllustrationSpecText(raw: string): unknown {
     throw new Error("Empty illustration spec.");
   }
 
-  // Strip surrounding markdown code fences if present
+  // Strip surrounding outer markdown code fences if present (without stripping inner code-block fences)
   if (trimmed.startsWith("```")) {
     const lines = trimmed.split(/\r?\n/);
-    if (lines.length >= 2 && lines[lines.length - 1].trim().startsWith("```")) {
-      trimmed = lines.slice(1, -1).join("\n").trim();
+    const firstFence = lines[0].trim();
+    const fenceTicks = /^`+/.exec(firstFence)?.[0] || "```";
+    if (
+      lines.length >= 2 &&
+      lines[lines.length - 1].trim() === fenceTicks
+    ) {
+      let innerClosesPrematurely = false;
+      for (let i = 1; i < lines.length - 1; i++) {
+        if (lines[i].trim() === fenceTicks) {
+          innerClosesPrematurely = true;
+          break;
+        }
+      }
+      if (!innerClosesPrematurely) {
+        trimmed = lines.slice(1, -1).join("\n").trim();
+      }
     }
   }
 
@@ -1428,6 +1583,10 @@ export function parseIllustrationSpecText(raw: string): unknown {
     } catch {
       return JSON.parse(normalizeLooseJson(trimmed));
     }
+  }
+
+  if (isMillusDslText(trimmed)) {
+    return parseMillusDsl(trimmed);
   }
 
   return parseYamlSubset(trimmed);
@@ -1587,6 +1746,63 @@ export function validateIllustrationSpec(input: unknown): {
     }
   }
 
+  if (obj.controls !== undefined) {
+    if (!Array.isArray(obj.controls)) {
+      errors.push("'controls' must be an array when provided.");
+    } else {
+      const seenCtrlIds = new Set<string>();
+      obj.controls.forEach((rawCtrl, cIdx) => {
+        const cp = `controls[${cIdx}]`;
+        if (!rawCtrl || typeof rawCtrl !== "object" || Array.isArray(rawCtrl)) {
+          errors.push(`${cp} must be an object.`);
+          return;
+        }
+        const ctrl = rawCtrl as Record<string, unknown>;
+        if (typeof ctrl.id !== "string" || !ELEMENT_ID_PATTERN.test(ctrl.id.trim())) {
+          errors.push(
+            `${cp}.id must be a valid identifier matching /^[A-Za-z_][\\w-]*$/.`
+          );
+        } else {
+          const cid = ctrl.id.trim();
+          if (seenCtrlIds.has(cid)) {
+            errors.push(`${cp} has duplicate control id "${cid}".`);
+          }
+          seenCtrlIds.add(cid);
+        }
+        if (typeof ctrl.type !== "string" || !VALID_CONTROL_TYPES.has(ctrl.type)) {
+          errors.push(
+            `${cp}.type must be one of: ${Array.from(VALID_CONTROL_TYPES).join(", ")}.`
+          );
+          return;
+        }
+        if (ctrl.type === "tabs" || ctrl.type === "select") {
+          if (!Array.isArray(ctrl.options) || ctrl.options.length === 0) {
+            errors.push(`${cp}.options must be a non-empty array.`);
+          }
+        } else if (ctrl.type === "slider") {
+          if (typeof ctrl.min !== "number" || !Number.isFinite(ctrl.min)) {
+            errors.push(`${cp}.min must be a finite number.`);
+          }
+          if (typeof ctrl.max !== "number" || !Number.isFinite(ctrl.max)) {
+            errors.push(`${cp}.max must be a finite number.`);
+          }
+          if (
+            typeof ctrl.min === "number" &&
+            typeof ctrl.max === "number" &&
+            ctrl.max < ctrl.min
+          ) {
+            errors.push(`${cp}.max (${ctrl.max}) must be >= min (${ctrl.min}).`);
+          }
+        } else if (ctrl.type === "action") {
+          if (typeof ctrl.label !== "string" || !ctrl.label.trim()) {
+            errors.push(`${cp}.label must be a non-empty string for action controls.`);
+          }
+          checkEnum(ctrl.tone, VALID_SEMANTIC_TONES, `${cp}.tone`);
+        }
+      });
+    }
+  }
+
   const collectElementIdsOnly = (elements: unknown[], targetSet: Set<string>): void => {
     for (const el of elements) {
       if (!el || typeof el !== "object" || Array.isArray(el)) continue;
@@ -1645,11 +1861,18 @@ export function validateIllustrationSpec(input: unknown): {
               `${itemPath} has invalid element id "${id}". IDs must match /^[A-Za-z_][\\w-]*$/ (no ".", "@", or spaces).`
             );
           } else {
-            if (localIds.has(id) || (!opts.allowKnownDupes && knownNodeIds.has(id))) {
+            const isConditional =
+              typeof typed.when === "string" && typed.when.trim().length > 0;
+            if (
+              !isConditional &&
+              (localIds.has(id) || (!opts.allowKnownDupes && knownNodeIds.has(id)))
+            ) {
               errors.push(`${itemPath} has duplicate element id "${id}".`);
             }
-            localIds.add(id);
-            knownNodeIds.add(id);
+            if (!isConditional) {
+              localIds.add(id);
+              knownNodeIds.add(id);
+            }
             allKnownNodeIds.add(id);
             siblingIds.add(id);
           }
@@ -2040,6 +2263,32 @@ export function validateIllustrationSpec(input: unknown): {
 
         validateTargetList(st.focus, `${sp}.focus`);
         validateTargetList(st.highlight, `${sp}.highlight`);
+
+        if (st.ops !== undefined) {
+          if (!Array.isArray(st.ops)) {
+            errors.push(`${sp}.ops must be an array when provided.`);
+          } else {
+            st.ops.forEach((rawOp, oIdx) => {
+              const opPath = `${sp}.ops[${oIdx}]`;
+              if (!rawOp || typeof rawOp !== "object" || Array.isArray(rawOp)) {
+                errors.push(`${opPath} must be an object.`);
+                return;
+              }
+              const opObj = rawOp as Record<string, unknown>;
+              const target =
+                typeof opObj.target === "string" ? opObj.target.trim() : "";
+              if (!target) {
+                errors.push(`${opPath}.target must be a non-empty element id.`);
+              } else if (!allKnownNodeIds.has(target)) {
+                const suggestion = suggestClosestId(target, allKnownNodeIds);
+                const hint = suggestion ? ` Did you mean "${suggestion}"?` : "";
+                errors.push(
+                  `${opPath}.target references unknown element id "${target}".${hint}`
+                );
+              }
+            });
+          }
+        }
 
         if (st.effects !== undefined) {
           if (!Array.isArray(st.effects)) {

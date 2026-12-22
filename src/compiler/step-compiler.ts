@@ -34,17 +34,23 @@ import {
   type SceneEdge,
   type SceneGraph,
   type SceneNode,
+  type SemanticTone,
   type SequenceElementSpec,
+  type StateRecord,
   type StepAddElementSpec,
+  type StepDeltaOpSpec,
   type StepEffectSpec,
   type StepPersistenceMode,
   type StepSceneMeta,
   type StepSpec,
   type StepTimingCurve,
   type StepTransitionType,
+  type SurfaceVariant,
   type TableCellInput,
   type TableElementSpec,
+  type TerminalElementSpec,
 } from "../schema/spec.ts";
+import { evaluateReactiveSpec } from "../dsl/expr.ts";
 import { TextMeasurer } from "../runtime/text-measurer.ts";
 import { compileIllustration, translateSceneGraph } from "./index.ts";
 import type { LayoutOptions } from "./layout-solver.ts";
@@ -233,17 +239,156 @@ function removeElementById(elements: ElementSpec[], targetId: string): boolean {
 
 function mergeElementPatch(
   target: Record<string, unknown>,
-  patch: Record<string, unknown>
+  patch: Record<string, unknown>,
+  isElementTarget = false
 ): void {
   const nestedMergeKeys = new Set(["style", "place", "layout", "animation"]);
   for (const [k, v] of Object.entries(patch)) {
     if (v === undefined) continue;
+    if (isElementTarget && (k === "tone" || k === "variant")) {
+      if (!isPlainObject(target.style)) target.style = {};
+      const st = target.style as Record<string, unknown>;
+      if (v === null) delete st[k];
+      else st[k] = v as SemanticTone | SurfaceVariant;
+      continue;
+    }
     if (nestedMergeKeys.has(k) && isPlainObject(v) && isPlainObject(target[k])) {
       target[k] = { ...(target[k] as Record<string, unknown>), ...deepClone(v) };
     } else if (v === null && nestedMergeKeys.has(k)) {
       delete target[k];
     } else {
       target[k] = deepClone(v);
+    }
+  }
+}
+
+function applyDeltaOp(elements: ElementSpec[], op: StepDeltaOpSpec): void {
+  const owner = findElementById(elements, op.target);
+  if (!owner) return;
+
+  switch (op.op) {
+    case "push":
+    case "unshift": {
+      if (owner.type !== "array") return;
+      const arr = owner as ArrayElementSpec;
+      if (!Array.isArray(arr.items)) arr.items = [];
+      const cloned = deepClone(op.item);
+      if (op.op === "push") arr.items.push(cloned);
+      else arr.items.unshift(cloned);
+      return;
+    }
+    case "pop":
+    case "shift":
+    case "clear": {
+      if (owner.type === "array") {
+        const arr = owner as ArrayElementSpec;
+        if (!Array.isArray(arr.items)) return;
+        if (op.op === "pop") arr.items.pop();
+        else if (op.op === "shift") arr.items.shift();
+        else arr.items = [];
+      } else if (owner.type === "table" && op.op === "clear") {
+        (owner as TableElementSpec).rows = [];
+      } else if (owner.type === "terminal" && op.op === "clear") {
+        (owner as TerminalElementSpec).lines = [];
+      }
+      return;
+    }
+    case "removeItem": {
+      if (owner.type !== "array") return;
+      const arr = owner as ArrayElementSpec;
+      if (!Array.isArray(arr.items)) return;
+      const idx = arr.items.findIndex((it, i) =>
+        typeof it === "string" ? String(i) === op.key : it.key === op.key
+      );
+      if (idx >= 0) arr.items.splice(idx, 1);
+      return;
+    }
+    case "swap": {
+      if (owner.type !== "array") return;
+      const arr = owner as ArrayElementSpec;
+      if (!Array.isArray(arr.items)) return;
+      const idxA = arr.items.findIndex((it, i) =>
+        typeof it === "string" ? String(i) === op.keyA : it.key === op.keyA
+      );
+      const idxB = arr.items.findIndex((it, i) =>
+        typeof it === "string" ? String(i) === op.keyB : it.key === op.keyB
+      );
+      if (idxA >= 0 && idxB >= 0 && idxA !== idxB) {
+        const tmp = arr.items[idxA];
+        arr.items[idxA] = arr.items[idxB];
+        arr.items[idxB] = tmp;
+      }
+      return;
+    }
+    case "resetItems": {
+      if (owner.type !== "array") return;
+      const arr = owner as ArrayElementSpec;
+      if (!Array.isArray(arr.items)) return;
+      arr.items = arr.items.map((it, idx) => {
+        const base: ArrayItemSpec =
+          typeof it === "string" ? { key: String(idx), value: it } : { ...it };
+        if (op.patch.active !== undefined) base.active = op.patch.active;
+        if (op.patch.dimmed !== undefined) base.dimmed = op.patch.dimmed;
+        if (op.patch.tone !== undefined) base.tone = op.patch.tone;
+        return base;
+      });
+      return;
+    }
+    case "setPointer": {
+      if (owner.type !== "array") return;
+      const arr = owner as ArrayElementSpec;
+      if (!Array.isArray(arr.pointers)) arr.pointers = [];
+      const cloned = deepClone(op.pointer);
+      const existingIdx = arr.pointers.findIndex((p) => p.name === cloned.name);
+      if (existingIdx >= 0) {
+        arr.pointers[existingIdx] = { ...arr.pointers[existingIdx], ...cloned };
+      } else {
+        arr.pointers.push(cloned);
+      }
+      return;
+    }
+    case "removePointer": {
+      if (owner.type !== "array") return;
+      const arr = owner as ArrayElementSpec;
+      if (!Array.isArray(arr.pointers)) return;
+      arr.pointers = arr.pointers.filter((p) => p.name !== op.name);
+      return;
+    }
+    case "appendRow": {
+      if (owner.type !== "table") return;
+      const tbl = owner as TableElementSpec;
+      if (!Array.isArray(tbl.rows)) tbl.rows = [];
+      tbl.rows.push(deepClone(op.row));
+      return;
+    }
+    case "removeRow": {
+      if (owner.type !== "table") return;
+      const tbl = owner as TableElementSpec;
+      if (!Array.isArray(tbl.rows) || tbl.rows.length === 0) return;
+      const idx =
+        op.index !== undefined
+          ? op.index < 0
+            ? tbl.rows.length + op.index
+            : op.index
+          : tbl.rows.length - 1;
+      if (idx >= 0 && idx < tbl.rows.length) {
+        tbl.rows.splice(idx, 1);
+      }
+      return;
+    }
+    case "appendLine": {
+      if (owner.type !== "terminal") return;
+      const term = owner as TerminalElementSpec;
+      if (!Array.isArray(term.lines)) term.lines = [];
+      term.lines.push(deepClone(op.line));
+      return;
+    }
+    case "appendMessage": {
+      if (owner.type !== "sequence") return;
+      const seq = owner as SequenceElementSpec;
+      if (!Array.isArray(seq.messages)) seq.messages = [];
+      seq.messages.push(deepClone(op.message));
+      return;
     }
   }
 }
@@ -411,9 +556,11 @@ function pruneOrphanCallouts(
  * Applies cumulative `steps[0..stepIndex]` patches and evaluates `enterAt` / `exitAt` lifecycles.
  */
 export function resolveStepSpec(
-  baseSpec: IllustrationSpec,
-  stepIndex: number
+  rawBaseSpec: IllustrationSpec,
+  stepIndex: number,
+  state?: Readonly<StateRecord>
 ): ResolvedStepResult {
+  const { spec: baseSpec } = evaluateReactiveSpec(rawBaseSpec, state);
   const total = getStepCount(baseSpec);
   const clampedIdx = Math.max(0, Math.min(total - 1, Math.floor(stepIndex)));
 
@@ -520,6 +667,13 @@ export function resolveStepSpec(
       }
     }
 
+    // 2b. Apply collection delta operations (`ops`)
+    if (Array.isArray(st.ops) && st.ops.length > 0) {
+      for (const op of st.ops) {
+        applyDeltaOp(elements, op);
+      }
+    }
+
     // 3. Update elements / connections / sub-anchors
     if (isPlainObject(st.update)) {
       const edgeIds = resolveConnectionIds(connections);
@@ -532,7 +686,8 @@ export function resolveStepSpec(
         if (edgeIdx >= 0) {
           mergeElementPatch(
             connections[edgeIdx] as unknown as Record<string, unknown>,
-            rawPatch
+            rawPatch,
+            false
           );
           continue;
         }
@@ -540,7 +695,11 @@ export function resolveStepSpec(
         // Check element ID match
         const el = findElementById(elements, key);
         if (el) {
-          mergeElementPatch(el as unknown as Record<string, unknown>, rawPatch);
+          mergeElementPatch(
+            el as unknown as Record<string, unknown>,
+            rawPatch,
+            true
+          );
           continue;
         }
 
@@ -727,11 +886,12 @@ export function fitSceneToFixedCanvas(
  * Every step is independently laid out and routed, then aligned into the unified fixed canvas.
  */
 export function compileSteppedIllustration(
-  spec: IllustrationSpec,
+  rawSpec: IllustrationSpec,
   theme: ResolvedThemeTokens,
   options: LayoutOptions = {},
   measurer = new TextMeasurer()
 ): CompiledSteppedIllustration {
+  const { spec } = evaluateReactiveSpec(rawSpec, options.state);
   const totalSteps = getStepCount(spec);
   const posterIndex = resolvePosterStepIndex(spec, totalSteps);
   const rawAlign = spec.canvas?.align;
@@ -740,6 +900,9 @@ export function compileSteppedIllustration(
 
   const rawScenes: SceneGraph[] = [];
   const stepsMeta: StepSceneMeta[] = [];
+  const innerLayoutOpts: LayoutOptions = {
+    compactViewport: options.compactViewport,
+  };
 
   for (let i = 0; i < totalSteps; i++) {
     const resolved = resolveStepSpec(spec, i);
@@ -753,7 +916,12 @@ export function compileSteppedIllustration(
         height: "auto",
       },
     };
-    const scene = compileIllustration(naturalSpec, theme, options, measurer);
+    const scene = compileIllustration(
+      naturalSpec,
+      theme,
+      innerLayoutOpts,
+      measurer
+    );
     scene.step = resolved.meta;
     rawScenes.push(scene);
     stepsMeta.push(resolved.meta);

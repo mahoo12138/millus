@@ -10,18 +10,34 @@ import {
   parseIllustrationSpecText,
   validateIllustrationSpec,
   VALID_PRESET_STYLES,
+  type ActionControlSpec,
+  type ControlSpec,
+  type ElementSpec,
   type IllustrationSpec,
+  type NodeActionSpec,
   type PresetStyle,
   type SceneGraph,
+  type StateRecord,
+  type StateValue,
+  type StepEffectSpec,
   type StepTransitionType,
 } from "../schema/spec.ts";
+import {
+  evaluateReactiveSpec,
+  normalizeControlOption,
+  resolveInitialControlState,
+  StreamingDslParser,
+} from "../dsl/index.ts";
 import { compileIllustration } from "../compiler/index.ts";
 import {
   compileSteppedIllustration,
+  fitSceneToFixedCanvas,
   type CompiledSteppedIllustration,
 } from "../compiler/step-compiler.ts";
 import {
   computeThemeFingerprint,
+  getTonePalette,
+  normalizeTone,
   resolveThemeTokens,
   ThemeObserver,
 } from "./theme-observer.ts";
@@ -32,6 +48,7 @@ import {
 } from "./svg-dom-renderer.ts";
 import {
   animateStepTransition,
+  runStepEffects,
   type ActiveTransitionHandle,
   type StepNavigationDirection,
 } from "./step-animator.ts";
@@ -104,6 +121,145 @@ const COMPONENT_STYLES = `
 .ai-ill-stage {
   width: 100%;
   overflow-x: auto;
+}
+/* Interactive Diagrammatic Controls Deck */
+.ai-ill-controls-deck {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-bottom: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--_ctrl-border, rgba(148, 163, 184, 0.28));
+  background: var(--_ctrl-surface, rgba(15, 23, 42, 0.04));
+  color: var(--_ctrl-text, #0f172a);
+  font-size: 12px;
+}
+.ai-ill-ctrl-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ai-ill-ctrl-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--_ctrl-muted, #64748b);
+  white-space: nowrap;
+}
+.ai-ill-ctrl-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  border: 1px solid var(--_ctrl-border, rgba(148, 163, 184, 0.28));
+  background: var(--_ctrl-bg, transparent);
+}
+.ai-ill-ctrl-tab {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--_ctrl-muted, #64748b);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+.ai-ill-ctrl-tab:hover {
+  color: var(--_ctrl-text, inherit);
+}
+.ai-ill-ctrl-tab.is-active {
+  background: var(--_ctrl-primary-soft, rgba(59, 130, 246, 0.16));
+  color: var(--_ctrl-primary, #3b82f6);
+}
+.ai-ill-ctrl-select {
+  appearance: none;
+  border: 1px solid var(--_ctrl-border, rgba(148, 163, 184, 0.32));
+  background: var(--_ctrl-bg, transparent);
+  color: var(--_ctrl-text, inherit);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.ai-ill-ctrl-slider {
+  width: 104px;
+  accent-color: var(--_ctrl-primary, #3b82f6);
+  cursor: pointer;
+}
+.ai-ill-ctrl-readout {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--_ctrl-primary, #3b82f6);
+  min-width: 28px;
+}
+.ai-ill-ctrl-toggle {
+  appearance: none;
+  border: 1px solid var(--_ctrl-border, rgba(148, 163, 184, 0.32));
+  background: var(--_ctrl-bg, transparent);
+  color: var(--_ctrl-muted, #64748b);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: all 0.15s ease;
+}
+.ai-ill-ctrl-toggle.is-on {
+  background: var(--_ctrl-primary-soft, rgba(59, 130, 246, 0.16));
+  border-color: var(--_ctrl-primary-border, rgba(59, 130, 246, 0.35));
+  color: var(--_ctrl-primary, #3b82f6);
+}
+.ai-ill-ctrl-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.7;
+}
+.ai-ill-ctrl-toggle.is-on .ai-ill-ctrl-dot {
+  opacity: 1;
+}
+.ai-ill-ctrl-action {
+  appearance: none;
+  border: 1px solid var(--_act-border, var(--_ctrl-primary-border, rgba(59, 130, 246, 0.35)));
+  background: var(--_act-bg, var(--_ctrl-primary-soft, rgba(59, 130, 246, 0.14)));
+  color: var(--_act-fg, var(--_ctrl-primary, #3b82f6));
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: filter 0.14s ease, transform 0.1s ease;
+}
+.ai-ill-ctrl-action:hover {
+  filter: brightness(1.08);
+}
+.ai-ill-ctrl-action:active {
+  transform: translateY(0.5px);
+}
+.ai-ill-stream-badge {
+  margin-left: auto;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--_ctrl-primary, #3b82f6);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 /* Step Explainer Controls & Caption */
 .ai-ill-stepper {
@@ -364,6 +520,7 @@ export class AiIllustrationElement extends BaseHTMLElement {
       "controls",
       "autoplay",
       "loop",
+      "streaming",
     ];
   }
 
@@ -396,6 +553,12 @@ export class AiIllustrationElement extends BaseHTMLElement {
   private forceCompact?: boolean;
   private containerWidth = 900;
   private lastRenderKey = "";
+  private userState: StateRecord = {};
+  private streamParser: StreamingDslParser | null = null;
+  private streamingActive = false;
+  private streamMaxWidth = 0;
+  private streamMaxHeight = 0;
+  private streamLastCommittedLines = 0;
   private readonly instancePrefix: string;
 
   constructor() {
@@ -461,6 +624,81 @@ export class AiIllustrationElement extends BaseHTMLElement {
 
   get isPlaying(): boolean {
     return this.playing;
+  }
+
+  get state(): StateRecord {
+    return resolveInitialControlState(this.parsedSpec?.controls, this.userState);
+  }
+
+  set state(next: StateRecord) {
+    this.userState = { ...(next || {}) };
+    this.transitionSceneForStateChange();
+  }
+
+  public setState(patch: StateRecord): void {
+    this.userState = { ...this.userState, ...patch };
+    this.transitionSceneForStateChange();
+  }
+
+  public resetState(): void {
+    this.userState = {};
+    this.transitionSceneForStateChange();
+  }
+
+  /**
+   * Begins an incremental line-by-line Millus DSL stream.
+   * Existing user control state is preserved across incoming stream chunks.
+   */
+  public beginStream(): void {
+    this.pause();
+    this.activeTransition?.cancel();
+    this.activeTransition = undefined;
+    this.streamParser = new StreamingDslParser();
+    this.streamingActive = true;
+    this.streamMaxWidth = 0;
+    this.streamMaxHeight = 0;
+    this.streamLastCommittedLines = 0;
+    this.specFromProperty = true;
+    this.parseError = null;
+  }
+
+  /**
+   * Appends a chunk of Millus DSL tokens and smoothly morphs any newly committed
+   * elements or connections onto the SVG stage without waiting for EOF.
+   */
+  public appendStreamChunk(chunk: string): void {
+    if (!this.streamParser) {
+      this.beginStream();
+    }
+    const snap = this.streamParser!.feed(chunk);
+    if (snap.committedLines === this.streamLastCommittedLines) {
+      return;
+    }
+    this.streamLastCommittedLines = snap.committedLines;
+    this.parsedSpec = snap.spec;
+    this.parseError = null;
+    if (snap.spec.elements.length > 0) {
+      this.renderStreamingFrame(snap.spec);
+    }
+  }
+
+  /**
+   * Finalizes an active Millus DSL stream and settles final controls & step timeline.
+   */
+  public endStream(): void {
+    if (!this.streamParser) {
+      this.streamingActive = false;
+      return;
+    }
+    const snap = this.streamParser.finish();
+    this.streamParser = null;
+    this.streamingActive = false;
+    this.parsedSpec = snap.spec;
+    this.parseError = null;
+    this.compiledSteps = null;
+    this.hasInitializedStep = false;
+    this.lastRenderKey = "";
+    this.render();
   }
 
   public computeIsCompact(width = this.containerWidth): boolean {
@@ -681,6 +919,10 @@ export class AiIllustrationElement extends BaseHTMLElement {
     if (typeof MutationObserver !== "undefined") {
       this.childObserver = new MutationObserver(() => {
         if (this.specFromProperty || this.getAttribute("spec")) return;
+        if (this.isAttributeStreaming()) {
+          this.handleDomStreamMutation();
+          return;
+        }
         const changed = this.loadSpecFromDom(true);
         if (changed) {
           this.compiledSteps = null;
@@ -822,6 +1064,13 @@ export class AiIllustrationElement extends BaseHTMLElement {
         newVal && VALID_PRESET_STYLES.has(newVal)
           ? (newVal as PresetStyle)
           : undefined;
+    } else if (name === "streaming") {
+      const active = newVal !== null && newVal !== "false";
+      if (!active && this.streamingActive) {
+        this.streamingActive = false;
+        this.streamParser = null;
+        this.loadSpecFromDom(true);
+      }
     } else if (name === "step") {
       if (newVal !== null && newVal.trim() !== "") {
         const n = Number(newVal);
@@ -842,9 +1091,28 @@ export class AiIllustrationElement extends BaseHTMLElement {
     }
   }
 
+  private isAttributeStreaming(): boolean {
+    const attr = this.getAttribute("streaming");
+    return attr !== null && attr !== "false";
+  }
+
+  private handleDomStreamMutation(): void {
+    const rawText = this.extractRawSpecTextFromChildren();
+    if (!rawText || rawText === this.lastDomSpecText) return;
+    this.lastDomSpecText = rawText;
+    const parser = new StreamingDslParser();
+    const snap = parser.feed(rawText.endsWith("\n") ? rawText : `${rawText}\n`);
+    this.streamingActive = true;
+    this.parsedSpec = snap.spec;
+    this.parseError = null;
+    if (snap.spec.elements.length > 0) {
+      this.renderStreamingFrame(snap.spec);
+    }
+  }
+
   private extractRawSpecTextFromChildren(): string | null {
     const scriptEl = this.querySelector(
-      'script[type="application/json"], script[type="application/yaml"]'
+      'script[type="text/millus"], script[type="text/x-millus"], script[type="application/json"], script[type="application/yaml"]'
     );
     if (scriptEl && scriptEl.textContent?.trim()) {
       return scriptEl.textContent.trim();
@@ -906,6 +1174,413 @@ export class AiIllustrationElement extends BaseHTMLElement {
     errDiv.className = "ai-ill-error";
     errDiv.textContent = `${heading}\n${detail}`;
     this.rootEl.appendChild(errDiv);
+  }
+
+  private buildControlsDeckHtml(
+    controls: readonly ControlSpec[],
+    resolvedState: Readonly<StateRecord>,
+    theme: ReturnType<typeof resolveThemeTokens>
+  ): string {
+    const itemsHtml = controls
+      .map((ctrl) => {
+        const safeId = escapeHtmlText(ctrl.id);
+        if (ctrl.type === "tabs") {
+          const curVal = String(resolvedState[ctrl.id] ?? "");
+          const tabs = ctrl.options
+            .map(normalizeControlOption)
+            .map((opt) => {
+              const active = opt.value === curVal ? " is-active" : "";
+              return `<button type="button" class="ai-ill-ctrl-tab${active}" role="tab" aria-selected="${opt.value === curVal}" data-ctrl-tab="${safeId}" data-ctrl-val="${escapeHtmlText(opt.value)}">${escapeHtmlText(opt.label)}</button>`;
+            })
+            .join("");
+          const lbl = ctrl.label
+            ? `<span class="ai-ill-ctrl-label">${escapeHtmlText(ctrl.label)}</span>`
+            : "";
+          return `<div class="ai-ill-ctrl-item">${lbl}<div class="ai-ill-ctrl-tabs" role="tablist">${tabs}</div></div>`;
+        }
+        if (ctrl.type === "select") {
+          const curVal = String(resolvedState[ctrl.id] ?? "");
+          const opts = ctrl.options
+            .map(normalizeControlOption)
+            .map((opt) => {
+              const sel = opt.value === curVal ? " selected" : "";
+              return `<option value="${escapeHtmlText(opt.value)}"${sel}>${escapeHtmlText(opt.label)}</option>`;
+            })
+            .join("");
+          const lbl = ctrl.label
+            ? `<label class="ai-ill-ctrl-label">${escapeHtmlText(ctrl.label)}`
+            : `<label class="ai-ill-ctrl-label">`;
+          return `<div class="ai-ill-ctrl-item">${lbl}</label><select class="ai-ill-ctrl-select" data-ctrl-select="${safeId}">${opts}</select></div>`;
+        }
+        if (ctrl.type === "slider") {
+          const curNum = Number(resolvedState[ctrl.id] ?? ctrl.min);
+          const step = ctrl.step ?? 1;
+          const unitSuffix = ctrl.unit ? ` ${ctrl.unit}` : "";
+          const lbl = escapeHtmlText(ctrl.label || ctrl.id);
+          return `<div class="ai-ill-ctrl-item">
+            <span class="ai-ill-ctrl-label">${lbl}</span>
+            <input type="range" class="ai-ill-ctrl-slider" data-ctrl-slider="${safeId}" data-ctrl-unit="${escapeHtmlText(ctrl.unit || "")}" min="${ctrl.min}" max="${ctrl.max}" step="${step}" value="${curNum}" aria-label="${lbl}" />
+            <span class="ai-ill-ctrl-readout" data-ctrl-readout="${safeId}">${escapeHtmlText(`${curNum}${unitSuffix}`)}</span>
+          </div>`;
+        }
+        if (ctrl.type === "toggle") {
+          const isOn = Boolean(resolvedState[ctrl.id]);
+          const lbl = escapeHtmlText(ctrl.label || ctrl.id);
+          return `<div class="ai-ill-ctrl-item">
+            <button type="button" class="ai-ill-ctrl-toggle${isOn ? " is-on" : ""}" role="switch" aria-checked="${isOn}" data-ctrl-toggle="${safeId}">
+              <span class="ai-ill-ctrl-dot"></span>
+              <span>${lbl}</span>
+            </button>
+          </div>`;
+        }
+        const act = ctrl as ActionControlSpec;
+        const tone = normalizeTone(act.tone, "primary");
+        const pal = getTonePalette(theme, tone);
+        const inlineVars = `--_act-fg:${pal.main};--_act-bg:${pal.softBg};--_act-border:${pal.softBorder};`;
+        return `<div class="ai-ill-ctrl-item">
+          <button type="button" class="ai-ill-ctrl-action" style="${inlineVars}" data-ctrl-action="${safeId}">
+            <span>⚡</span><span>${escapeHtmlText(act.label)}</span>
+          </button>
+        </div>`;
+      })
+      .join("");
+
+    const streamIndicator = this.streamingActive
+      ? `<span class="ai-ill-stream-badge">● Streaming</span>`
+      : "";
+
+    return `<div class="ai-ill-controls-deck" role="region" aria-label="交互式图表控制栏">${itemsHtml}${streamIndicator}</div>`;
+  }
+
+  private syncControlsDeckUi(resolvedState: Readonly<StateRecord>): void {
+    if (!this.rootEl) return;
+    const deck = this.rootEl.querySelector(".ai-ill-controls-deck");
+    if (!deck) return;
+
+    deck.querySelectorAll<HTMLButtonElement>("[data-ctrl-tab]").forEach((btn) => {
+      const cid = btn.getAttribute("data-ctrl-tab") || "";
+      const val = btn.getAttribute("data-ctrl-val") || "";
+      const isAct = String(resolvedState[cid] ?? "") === val;
+      btn.classList.toggle("is-active", isAct);
+      btn.setAttribute("aria-selected", String(isAct));
+    });
+
+    deck.querySelectorAll<HTMLSelectElement>("[data-ctrl-select]").forEach((sel) => {
+      const cid = sel.getAttribute("data-ctrl-select") || "";
+      const cur = String(resolvedState[cid] ?? "");
+      if (sel.value !== cur) sel.value = cur;
+    });
+
+    deck.querySelectorAll<HTMLInputElement>("[data-ctrl-slider]").forEach((inp) => {
+      const cid = inp.getAttribute("data-ctrl-slider") || "";
+      const unit = inp.getAttribute("data-ctrl-unit") || "";
+      const cur = String(resolvedState[cid] ?? inp.min);
+      if (document.activeElement !== inp && this.shadow.activeElement !== inp && inp.value !== cur) {
+        inp.value = cur;
+      }
+      const readout = deck.querySelector(`[data-ctrl-readout="${CSS.escape ? CSS.escape(cid) : cid}"]`);
+      if (readout) {
+        readout.textContent = `${cur}${unit ? ` ${unit}` : ""}`;
+      }
+    });
+
+    deck.querySelectorAll<HTMLButtonElement>("[data-ctrl-toggle]").forEach((btn) => {
+      const cid = btn.getAttribute("data-ctrl-toggle") || "";
+      const isOn = Boolean(resolvedState[cid]);
+      btn.classList.toggle("is-on", isOn);
+      btn.setAttribute("aria-checked", String(isOn));
+    });
+  }
+
+  private findNodeAction(nodeId: string): NodeActionSpec | undefined {
+    if (!this.parsedSpec) return undefined;
+    const { spec: evalSpec } = evaluateReactiveSpec(this.parsedSpec, this.userState);
+    const searchTree = (els: readonly ElementSpec[] | undefined): NodeActionSpec | undefined => {
+      if (!els) return undefined;
+      for (const el of els) {
+        if (el.id === nodeId && el.onClick) return el.onClick;
+        if ("children" in el && Array.isArray(el.children)) {
+          const hit = searchTree(el.children);
+          if (hit) return hit;
+        }
+      }
+      return undefined;
+    };
+    const rootHit = searchTree(evalSpec.elements);
+    if (rootHit) return rootHit;
+
+    if (Array.isArray(evalSpec.steps)) {
+      for (let i = 0; i <= this.activeStepIndex && i < evalSpec.steps.length; i++) {
+        const addList = evalSpec.steps[i]?.add;
+        if (Array.isArray(addList)) {
+          const elsOnly = addList.filter(
+            (item): item is ElementSpec => "type" in item
+          );
+          const stepHit = searchTree(elsOnly);
+          if (stepHit) return stepHit;
+        }
+      }
+    }
+    return undefined;
+  }
+
+  private resolveActiveTheme(): ReturnType<typeof resolveThemeTokens> {
+    const presetAttr = this.getAttribute("preset");
+    const validPresetAttr =
+      presetAttr && VALID_PRESET_STYLES.has(presetAttr)
+        ? (presetAttr as PresetStyle)
+        : undefined;
+    const activePreset =
+      this.overridePreset ||
+      validPresetAttr ||
+      this.parsedSpec?.style?.preset ||
+      undefined;
+    return resolveThemeTokens(
+      this,
+      activePreset,
+      this.parsedSpec?.style?.roughness
+    );
+  }
+
+  private renderStreamingFrame(partialSpec: IllustrationSpec): void {
+    this.ensureShadowStructure();
+    if (!this.rootEl) return;
+
+    const isCompact = this.computeIsCompact();
+    const theme = this.resolveActiveTheme();
+    const resolvedState = resolveInitialControlState(
+      partialSpec.controls,
+      this.userState
+    );
+
+    // Compile the latest partial snapshot forgivingly without throwing on not-yet-streamed edge targets
+    const safePartial: IllustrationSpec = {
+      ...partialSpec,
+      connections: (partialSpec.connections || []).filter((c) => {
+        const collectIds = (els: ElementSpec[], set: Set<string>) => {
+          for (const e of els) {
+            if (e.id) set.add(e.id);
+            if ("children" in e && Array.isArray(e.children)) collectIds(e.children, set);
+          }
+        };
+        const ids = new Set<string>();
+        collectIds(partialSpec.elements, ids);
+        const fb = c.from.split("@")[0].split(".")[0].trim();
+        const tb = c.to.split("@")[0].split(".")[0].trim();
+        return ids.has(fb) && ids.has(tb);
+      }),
+    };
+
+    let nextScene = compileIllustration(
+      safePartial,
+      theme,
+      { compactViewport: isCompact, state: resolvedState },
+      this.measurer
+    );
+    this.streamMaxWidth = Math.max(this.streamMaxWidth, nextScene.width);
+    this.streamMaxHeight = Math.max(this.streamMaxHeight, nextScene.height);
+    nextScene = fitSceneToFixedCanvas(
+      nextScene,
+      this.streamMaxWidth,
+      this.streamMaxHeight,
+      partialSpec.canvas?.align || "top-left"
+    );
+
+    const prevScene = this.currentScene;
+    const stageEl = this.rootEl.querySelector(".ai-ill-stage") as HTMLElement | null;
+
+    if (!stageEl) {
+      // First streaming frame: mount wrapper shell
+      this.currentScene = nextScene;
+      const primaryTone = theme.colors.tones.primary;
+      const ctrlVarsStyle = [
+        `--_ctrl-bg:${theme.colors.bg}`,
+        `--_ctrl-surface:${theme.colors.surface}`,
+        `--_ctrl-border:${theme.colors.border}`,
+        `--_ctrl-text:${theme.colors.text}`,
+        `--_ctrl-muted:${theme.colors.textMuted}`,
+        `--_ctrl-primary:${primaryTone.main}`,
+        `--_ctrl-primary-soft:${primaryTone.softBg}`,
+        `--_ctrl-primary-border:${primaryTone.softBorder}`,
+      ].join(";");
+      const deckHtml =
+        partialSpec.controls && partialSpec.controls.length > 0
+          ? this.buildControlsDeckHtml(partialSpec.controls, resolvedState, theme)
+          : "";
+      const svgHtml = renderSceneGraphToSvgString(nextScene, {
+        idPrefix: this.instancePrefix,
+      });
+      this.rootEl.innerHTML = `<div class="ai-ill-wrapper" data-mode="${theme.mode}" data-preset="${nextScene.preset}" style="${ctrlVarsStyle}">${deckHtml}<div class="ai-ill-stage">${svgHtml}</div></div>`;
+      this.bindInteractiveEvents();
+      return;
+    }
+
+    this.activeTransition?.cancel();
+    const prevSvgEl = stageEl.querySelector(".ai-ill-svg") as SVGSVGElement | null;
+    const detachedPrev = prevSvgEl
+      ? (prevSvgEl.cloneNode(true) as SVGSVGElement)
+      : null;
+
+    this.currentScene = nextScene;
+    stageEl.innerHTML = renderSceneGraphToSvgString(nextScene, {
+      idPrefix: this.instancePrefix,
+    });
+    const nextSvgEl = stageEl.querySelector(".ai-ill-svg") as SVGSVGElement | null;
+    if (nextSvgEl) {
+      this.bindSvgHoverEvents(nextSvgEl);
+      this.activeTransition = animateStepTransition(
+        detachedPrev,
+        nextSvgEl,
+        prevScene,
+        nextScene,
+        { direction: "forward" }
+      );
+    }
+  }
+
+  private transitionSceneForStateChange(
+    extraEffects?: StepEffectSpec[],
+    transitionOverride?: StepTransitionType
+  ): void {
+    if (!this.parsedSpec || !this.rootEl) return;
+    const stageEl = this.rootEl.querySelector(".ai-ill-stage") as HTMLElement | null;
+    if (!stageEl) {
+      this.lastRenderKey = "";
+      this.render();
+      return;
+    }
+
+    const isCompact = this.computeIsCompact();
+    const theme = this.resolveActiveTheme();
+    const resolvedState = this.state;
+
+    let nextScene: SceneGraph;
+    if (hasStepsSpec(this.parsedSpec)) {
+      const compiled = compileSteppedIllustration(
+        this.parsedSpec,
+        theme,
+        { compactViewport: isCompact, state: resolvedState },
+        this.measurer
+      );
+      this.compiledSteps = compiled;
+      this.activeStepIndex = Math.max(
+        0,
+        Math.min(compiled.totalSteps - 1, this.activeStepIndex)
+      );
+      nextScene = compiled.scenes[this.activeStepIndex];
+    } else {
+      this.compiledSteps = null;
+      this.activeStepIndex = 0;
+      nextScene = compileIllustration(
+        this.parsedSpec,
+        theme,
+        { compactViewport: isCompact, state: resolvedState },
+        this.measurer
+      );
+    }
+
+    this.activeTransition?.cancel();
+    const prevScene = this.currentScene;
+    const prevSvgEl = stageEl.querySelector(".ai-ill-svg") as SVGSVGElement | null;
+    const detachedPrev = prevSvgEl
+      ? (prevSvgEl.cloneNode(true) as SVGSVGElement)
+      : null;
+
+    this.currentScene = nextScene;
+    stageEl.innerHTML = renderSceneGraphToSvgString(nextScene, {
+      idPrefix: this.instancePrefix,
+    });
+    const nextSvgEl = stageEl.querySelector(".ai-ill-svg") as SVGSVGElement | null;
+    if (nextSvgEl) {
+      this.bindSvgHoverEvents(nextSvgEl);
+      this.activeTransition = animateStepTransition(
+        detachedPrev,
+        nextSvgEl,
+        prevScene,
+        nextScene,
+        {
+          direction: "forward",
+          transitionOverride: transitionOverride || "morph",
+          onComplete: () => {
+            if (extraEffects && extraEffects.length > 0) {
+              runStepEffects(nextSvgEl, nextScene, extraEffects);
+            }
+          },
+        }
+      );
+    }
+
+    this.syncControlsDeckUi(resolvedState);
+    this.syncStepperUi();
+    this.syncOpenLightbox();
+
+    if (typeof CustomEvent !== "undefined") {
+      this.dispatchEvent(
+        new CustomEvent("statechange", {
+          detail: { state: resolvedState },
+          bubbles: true,
+          composed: true,
+        })
+      );
+    }
+  }
+
+  private executeActionSpec(
+    action: NodeActionSpec,
+    source: { kind: "control" | "node"; id: string }
+  ): void {
+    const prevResolved = this.state;
+    let stateMutated = false;
+
+    if (action.toggle) {
+      this.userState = {
+        ...this.userState,
+        [action.toggle]: !Boolean(prevResolved[action.toggle]),
+      };
+      stateMutated = true;
+    }
+    if (action.set) {
+      const nextPatch: Record<string, StateValue> = {};
+      for (const [k, v] of Object.entries(action.set)) {
+        nextPatch[k] = v;
+      }
+      this.userState = { ...this.userState, ...nextPatch };
+      stateMutated = true;
+    }
+
+    if (stateMutated) {
+      this.transitionSceneForStateChange(action.effects);
+    } else if (action.gotoStep !== undefined && this.compiledSteps) {
+      const targetStep =
+        typeof action.gotoStep === "number"
+          ? action.gotoStep
+          : this.compiledSteps.stepsMeta.findIndex((m) => m.id === action.gotoStep);
+      if (targetStep >= 0) {
+        this.pause();
+        this.goto(targetStep);
+      }
+    } else if (action.effects && action.effects.length > 0 && this.currentScene) {
+      const svgEl = this.rootEl?.querySelector(".ai-ill-svg") as SVGSVGElement | null;
+      if (svgEl) {
+        runStepEffects(svgEl, this.currentScene, action.effects);
+      }
+    }
+
+    if (typeof CustomEvent !== "undefined") {
+      this.dispatchEvent(
+        new CustomEvent("illustration-action", {
+          detail: {
+            source: source.kind,
+            id: source.id,
+            emit: action.emit,
+            state: this.state,
+            step: this.activeStepIndex,
+          },
+          bubbles: true,
+          composed: true,
+        })
+      );
+    }
   }
 
   private buildStepperHtml(compiled: CompiledSteppedIllustration): string {
@@ -1102,13 +1777,17 @@ export class AiIllustrationElement extends BaseHTMLElement {
     const activeMeasurer = useSsrMeasurer
       ? this.headlessMeasurer
       : this.measurer;
+    const resolvedState = resolveInitialControlState(
+      validation.spec.controls,
+      this.userState
+    );
 
     let scene: SceneGraph;
     if (hasStepsSpec(validation.spec)) {
       const compiled = compileSteppedIllustration(
         validation.spec,
         theme,
-        { compactViewport: isCompact },
+        { compactViewport: isCompact, state: resolvedState },
         activeMeasurer
       );
       this.compiledSteps = compiled;
@@ -1131,7 +1810,7 @@ export class AiIllustrationElement extends BaseHTMLElement {
       scene = compileIllustration(
         validation.spec,
         theme,
-        { compactViewport: isCompact },
+        { compactViewport: isCompact, state: resolvedState },
         activeMeasurer
       );
     }
@@ -1152,6 +1831,10 @@ export class AiIllustrationElement extends BaseHTMLElement {
 
     const isStepped =
       this.compiledSteps !== null && this.compiledSteps.totalSteps > 1;
+    const hasInteractiveControls =
+      showControls &&
+      Array.isArray(validation.spec.controls) &&
+      validation.spec.controls.length > 0;
     const primaryTone = theme.colors.tones.primary;
     const ctrlVarsStyle = [
       `--_ctrl-bg:${theme.colors.bg}`,
@@ -1166,6 +1849,15 @@ export class AiIllustrationElement extends BaseHTMLElement {
 
     this.rootEl.innerHTML = `
       <div class="ai-ill-wrapper" data-mode="${theme.mode}" data-preset="${scene.preset}" style="${ctrlVarsStyle}">
+        ${
+          hasInteractiveControls && validation.spec.controls
+            ? this.buildControlsDeckHtml(
+                validation.spec.controls,
+                resolvedState,
+                theme
+              )
+            : ""
+        }
         ${
           showToolbar
             ? `<div class="ai-ill-toolbar" role="toolbar" aria-label="Illustration controls">
@@ -1397,6 +2089,89 @@ export class AiIllustrationElement extends BaseHTMLElement {
     if (svgEl && this.currentScene) {
       this.bindSvgHoverEvents(svgEl);
     }
+
+    // In-canvas clickable node dispatch
+    const stageEl = this.rootEl.querySelector(".ai-ill-stage");
+    stageEl?.addEventListener("click", (e) => {
+      let cur = (e.target as Element | null)?.closest("[data-node-id]") as Element | null;
+      while (cur) {
+        const nid = cur.getAttribute("data-node-id");
+        if (nid) {
+          const act = this.findNodeAction(nid);
+          if (act) {
+            this.executeActionSpec(act, { kind: "node", id: nid });
+            return;
+          }
+        }
+        cur = cur.parentElement?.closest("[data-node-id]") || null;
+      }
+    });
+
+    // Interactive simulation controls deck
+    const controlsDeck = this.rootEl.querySelector(".ai-ill-controls-deck");
+    controlsDeck?.addEventListener("click", (e) => {
+      const target = e.target as Element | null;
+      if (!target) return;
+
+      const tabBtn = target.closest("[data-ctrl-tab]") as HTMLElement | null;
+      if (tabBtn) {
+        const cid = tabBtn.getAttribute("data-ctrl-tab");
+        const val = tabBtn.getAttribute("data-ctrl-val");
+        if (cid && val !== null && this.state[cid] !== val) {
+          this.userState = { ...this.userState, [cid]: val };
+          this.transitionSceneForStateChange();
+        }
+        return;
+      }
+
+      const toggleBtn = target.closest("[data-ctrl-toggle]") as HTMLElement | null;
+      if (toggleBtn) {
+        const cid = toggleBtn.getAttribute("data-ctrl-toggle");
+        if (cid) {
+          this.userState = { ...this.userState, [cid]: !Boolean(this.state[cid]) };
+          this.transitionSceneForStateChange();
+        }
+        return;
+      }
+
+      const actBtn = target.closest("[data-ctrl-action]") as HTMLElement | null;
+      if (actBtn) {
+        const cid = actBtn.getAttribute("data-ctrl-action");
+        const ctrl = this.parsedSpec?.controls?.find(
+          (c): c is ActionControlSpec => c.id === cid && c.type === "action"
+        );
+        if (ctrl) {
+          this.executeActionSpec(ctrl, { kind: "control", id: ctrl.id });
+        }
+      }
+    });
+
+    controlsDeck?.addEventListener("change", (e) => {
+      const sel = (e.target as Element | null)?.closest(
+        "[data-ctrl-select]"
+      ) as HTMLSelectElement | null;
+      if (sel) {
+        const cid = sel.getAttribute("data-ctrl-select");
+        if (cid) {
+          this.userState = { ...this.userState, [cid]: sel.value };
+          this.transitionSceneForStateChange();
+        }
+      }
+    });
+
+    controlsDeck?.addEventListener("input", (e) => {
+      const slider = (e.target as Element | null)?.closest(
+        "[data-ctrl-slider]"
+      ) as HTMLInputElement | null;
+      if (slider) {
+        const cid = slider.getAttribute("data-ctrl-slider");
+        const num = Number(slider.value);
+        if (cid && Number.isFinite(num) && this.state[cid] !== num) {
+          this.userState = { ...this.userState, [cid]: num };
+          this.transitionSceneForStateChange();
+        }
+      }
+    });
 
     // Toolbar actions
     const toolbar = this.rootEl.querySelector(".ai-ill-toolbar");

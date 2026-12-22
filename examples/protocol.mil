@@ -1,0 +1,23 @@
+title "Raft WAL 帧位图、消息队列与复制时序"
+canvas grid pad=32
+
+bitfield wal_header "Raft Log Entry Frame" bits=64:
+  field "CRC32" 32 value="0x8F2A" tone=warning
+  field "Term" 16 value="epoch=14" tone=primary
+  field "Type" 8 value="DATA" tone=accent
+  field "Flags" 8 value="SYNC" tone=success
+
+queue raft_queue "AppendEntries Pipeline" sub="Zero-Allocation Ring" @below(wal_header, 44, start) tone=accent/soft
+
+cylinder wal_disk "NVMe WAL Store" sub="io_uring fsync" @rightOf(raft_queue, 64, center) tone=success/soft shadow=sm
+
+sequence raft_seq "Quorum 多数派复制时序" @rightOf(wal_header, 64, start):
+  actor leader "Leader" sub="node-1" tone=primary
+  actor follower "Follower" sub="node-2" tone=accent
+  leader -> follower: "AppendEntries(term=14)" tone=primary
+  follower -> follower: "落盘 CRC32 校验" tone=warning
+  follower --> leader: "AppendOK(matchIdx=902)" tone=success
+
+wal_header.field_0@bottom -> raft_queue@top: "封装帧批次" tone=primary anim=pulse
+raft_queue@right -> wal_disk@left: "Direct I/O" tone=success anim=flow
+wal_header@right -> raft_seq.leader@left: "广播日志" curved tone=primary anim=pulse/fast

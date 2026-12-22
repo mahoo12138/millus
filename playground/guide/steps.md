@@ -10,51 +10,42 @@ millus 借鉴了程序化媒体（如 Remotion）的纯函数思想：每一步�
 
 ## 两种声明方式
 
-### 1. 简写生命周期：`enterAt` / `exitAt`
+### 1. 简写生命周期：`enter` / `exit`
 
 直接在元素或连线上声明 0-based 步骤下标，隐藏元素不占布局空间，连线会在端点缺席时自动隐藏：
 
-```json
-{
-  "elements": [
-    { "id": "client", "type": "card", "title": "Browser" },
-    { "id": "gateway", "type": "card", "title": "Gateway", "enterAt": 1, "place": { "rightOf": "client", "gap": 64 } },
-    { "id": "temp_hint", "type": "badge", "text": "临时标注", "enterAt": 1, "exitAt": 3 }
-  ]
-}
+```yaml
+card client "Browser" tone=primary/soft
+card gateway "Gateway" @rightOf(client, 64) enter=1 tone=accent/soft
+badge temp_hint "临时标注" enter=1 exit=3
 ```
 
-### 2. 完整步骤数组：`steps[]` 与 `playback`
+### 2. 完整步骤块与原子集合增量：`step` 与 `playback`
 
-```json
-{
-  "canvas": { "align": "center" },
-  "playback": {
-    "transition": "morph",
-    "transitionDuration": 500,
-    "focusPersistence": "step",
-    "highlightPersistence": "step",
-    "poster": "last",
-    "autoplay": "inview",
-    "stepDuration": 2600
-  },
-  "steps": [
-    {
-      "id": "miss",
-      "chapter": "2. 缓存未命中",
-      "caption": "热点 Key 过期，触发 Cache Miss",
-      "focus": ["gateway", "redis", "gateway->redis"],
-      "focusPersistence": "persist",
-      "update": {
-        "redis": { "badge": "MISS", "style": { "tone": "warning" } }
-      },
-      "effects": [
-        { "travel": "gateway->redis", "token": { "label": "MISS", "tone": "warning" } },
-        { "pulse": "redis", "tone": "warning", "delay": 520 }
-      ]
-    }
-  ]
-}
+```yaml
+canvas dots align=center
+playback morph 500ms stepDuration=2600ms focus=step highlight=step poster=last autoplay=inview
+
+step miss "热点 Key 过期，触发 Cache Miss" chapter="2. 缓存未命中":
+  focus gateway, redis, gateway->redis persist
+  patch redis badge="MISS" tone=warning/soft
+  travel gateway->redis "MISS" tone=warning
+  pulse redis tone=warning delay=520ms
+```
+
+### 3. 可交互仿真沙盘（`control` + `when` + `on click`）
+
+除了线性步进讲解，还可以在顶部声明响应式仿真控件与画布点击动作，所有状态切换自动触发 Magic Move 转场：
+
+<MillusDemo example="cache_sim_ui" responsive="reflow" />
+
+```yaml
+control scenario = tabs("缓存命中": "hit", "击穿回源": "miss", "故障熔断": "fault")
+control qps = slider(1..12, 5) unit="k QPS"
+control inspect_gw = toggle(false) label="展开网关内部"
+
+card gateway "API Gateway (点击展开)" @rightOf(client, 68) when="!inspect_gw":
+  on click: toggle(inspect_gw)
 ```
 
 ### 可配置的 `focus` 与 `highlight` 生命周期
@@ -67,19 +58,11 @@ millus 借鉴了程序化媒体（如 Remotion）的纯函数思想：每一步�
 
 算法讲解中最常见的数组、栈与双指针可直接使用 `type: "array"`：
 
-```json
-{
-  "id": "stk",
-  "type": "array",
-  "orientation": "vertical",
-  "items": [
-    { "key": "i2", "value": "idx=2", "label": "h=1", "active": true, "tone": "warning" },
-    { "key": "i1", "value": "idx=1", "label": "h=2" }
-  ],
-  "pointers": [
-    { "name": "top", "at": "i2", "side": "right", "tone": "accent" }
-  ]
-}
+```yaml
+array stk "单调栈" vertical:
+  item i2 "idx=2" label="h=1" tone=warning active
+  item i1 "idx=1" label="h=2"
+  ptr top -> i2 right tone=accent
 ```
 
 由于每个元素按 `key` 识别（类似 React key），push、pop、swap 与指针跳转在 `morph` 转场下会自动平滑滑移。

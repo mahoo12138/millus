@@ -35,6 +35,7 @@ import {
   type SceneNode,
   type SemanticTone,
   type SequenceElementSpec,
+  type StateRecord,
   type SubAnchorRenderItem,
   type SyntaxTokenSpan,
   type TableCellInput,
@@ -52,6 +53,7 @@ import {
 
 export interface LayoutOptions {
   compactViewport?: boolean;
+  state?: Readonly<StateRecord>;
 }
 
 export interface LayoutResult {
@@ -531,6 +533,9 @@ export class HybridLayoutSolver {
     node.y = coerceFiniteNumber(node.y) ?? 0;
     node.width = Math.max(1, coerceFiniteNumber(node.width) ?? 80);
     node.height = Math.max(1, coerceFiniteNumber(node.height) ?? 40);
+    if (spec.onClick) {
+      node.clickable = true;
+    }
 
     this.enforceNodeDecorationBounds(node, spec);
     return node;

@@ -1,111 +1,79 @@
 export interface EditorSnippet {
   id: string;
   label: string;
-  category: "element" | "step";
+  category: "control" | "element" | "step";
   description: string;
-  json: string;
+  dsl: string;
 }
 
 export const EDITOR_SNIPPETS: EditorSnippet[] = [
   {
+    id: "controls",
+    label: "Control 交互仿真控制栏",
+    category: "control",
+    description: "场景切换 Tabs、参数滑块与脉冲触发按钮",
+    dsl: `control mode = tabs("正常命中": "hit", "降级回源": "miss") default="hit" label="场景"
+control qps = slider(1..10, 4) step=1 label="流量" unit="k/s"`,
+  },
+  {
     id: "card",
     label: "Card 卡片节点",
     category: "element",
-    description: "带图标、徽章和正文的技术卡片",
-    json: `{
-  "id": "new_service",
-  "type": "card",
-  "icon": "server",
-  "title": "Worker Service",
-  "badge": "Async",
-  "body": "处理异步任务队列",
-  "style": { "tone": "primary", "variant": "soft", "elevation": "sm" }
-}`,
+    description: "带图标、徽章、正文与点击动作的技术卡片",
+    dsl: `card worker_svc "Worker Service" icon=server badge="Async" body="处理异步任务队列" tone=primary/soft shadow=sm`,
   },
   {
     id: "array",
-    label: "Array 数组 / 栈",
+    label: "Array 数组 / 单调栈",
     category: "element",
     description: "带 key 与可移动指针的演进数据结构",
-    json: `{
-  "id": "demo_array",
-  "type": "array",
-  "title": "Sliding Window",
-  "orientation": "horizontal",
-  "items": [
-    { "key": "k0", "value": "3", "tone": "primary", "active": true },
-    { "key": "k1", "value": "7" },
-    { "key": "k2", "value": "2", "tone": "accent" }
-  ],
-  "pointers": [
-    { "name": "L", "at": "k0", "side": "bottom", "tone": "primary" },
-    { "name": "R", "at": "k2", "side": "bottom", "tone": "accent" }
-  ]
-}`,
+    dsl: `array window_arr "Sliding Window" horizontal index=true tone=primary:
+  item k0 "3" tone=primary active
+  item k1 "7"
+  item k2 "2" tone=accent
+  ptr L -> k0 bottom tone=primary
+  ptr R -> k2 bottom tone=accent`,
   },
   {
     id: "code-block",
-    label: "Code Block 代码块",
+    label: "Code 代码块",
     category: "element",
-    description: "语法高亮代码块，支持 line_N 锚点",
-    json: `{
-  "id": "snippet_code",
-  "type": "code-block",
-  "title": "handler.ts",
-  "lang": "ts",
-  "highlightLines": [2],
-  "code": "export async function fetchSku(id: string) {\\n  return cache.getOrLoad(id);\\n}"
-}`,
+    description: "免转义语法高亮代码块，暴露 line_N 子锚点",
+    dsl: `code snippet_code "handler.ts" lang=ts highlight=[2] tone=primary:
+  ~~~
+  export async function fetchSku(id: string) {
+    return cache.getOrLoad(id);
+  }
+  ~~~`,
   },
   {
     id: "sequence",
     label: "Sequence 时序图",
     category: "element",
     description: "多角色协议交互时序生命线",
-    json: `{
-  "id": "handshake_seq",
-  "type": "sequence",
-  "title": "TLS 1.3 Handshake",
-  "actors": [
-    { "id": "cli", "label": "Client", "tone": "primary" },
-    { "id": "srv", "label": "Server", "tone": "success" }
-  ],
-  "messages": [
-    { "from": "cli", "to": "srv", "label": "ClientHello + KeyShare", "type": "sync", "tone": "primary" },
-    { "from": "srv", "to": "cli", "label": "ServerHello + Finished", "type": "reply", "tone": "success" }
-  ]
-}`,
+    dsl: `sequence handshake_seq "TLS 1.3 Handshake":
+  actor cli "Client" tone=primary
+  actor srv "Server" tone=success
+  cli -> srv: "ClientHello + KeyShare" tone=primary
+  srv --> cli: "ServerHello + Finished" tone=success`,
   },
   {
-    id: "callout",
-    label: "Callout 悬浮标注",
+    id: "edge_callout",
+    label: "Connection + Callout 连线与标注",
     category: "element",
-    description: "指向任意节点或子锚点的注释气泡",
-    json: `{
-  "id": "note_hint",
-  "type": "callout",
-  "target": "client",
-  "side": "top",
-  "text": "此处可直接指向 code.line_2 或 tbl.cell_0_1",
-  "style": { "tone": "warning" }
-}`,
+    description: "单行子锚点拓扑连线与悬浮注释气泡",
+    dsl: `callout note_hint "可直接指向 code.line_2 或 tbl.cell_0_1" -> client side=top tone=warning
+client@right -> worker_svc@left: "gRPC Stream" orthogonal tone=primary anim=flow`,
   },
   {
     id: "step_patch",
-    label: "Step 演进步骤",
+    label: "Step 增量演进步骤",
     category: "step",
-    description: "包含字幕、聚焦与令牌流动特效的步骤",
-    json: `{
-  "id": "next_step",
-  "chapter": "新阶段",
-  "caption": "描述这一步发生的状态变更",
-  "transition": "morph",
-  "focus": ["client"],
-  "focusPersistence": "step",
-  "effects": [
-    { "pulse": "client", "tone": "primary" }
-  ]
-}`,
+    description: "支持集合原子增量操作与令牌流动特效的步骤",
+    dsl: `step next_step "描述这一步发生的状态变更" chapter="新阶段" morph:
+  focus client
+  window_arr.ptr(L -> k1 bottom tone=primary)
+  pulse client tone=primary`,
   },
 ];
 
@@ -137,7 +105,7 @@ function formatYamlString(str: string, indent: number): string {
 }
 
 /**
- * Serializes a parsed IllustrationSpec object into clean, readable YAML compatible with millus's YAML parser.
+ * Serializes a parsed IllustrationSpec object into clean YAML.
  */
 export function serializeSpecToYaml(value: unknown, indent = 0): string {
   const pad = " ".repeat(indent);

@@ -5,6 +5,7 @@
  */
 
 export * from "./schema/spec.ts";
+export * from "./dsl/index.ts";
 export * from "./compiler/index.ts";
 export * from "./compiler/step-compiler.ts";
 export * from "./compiler/layout-solver.ts";

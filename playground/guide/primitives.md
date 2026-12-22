@@ -31,18 +31,11 @@ millus 内置 21 种工程语义图元，避免手写原始 SVG 坐标与重复�
 
 ## 自动稳定连线 ID
 
-连线省略 `id` 时，编译器会根据两端锚点自动生成确定性 ID `<fromAnchor>-><toAnchor>`（平行边自动追加 `#2`、`#3`）。增删其它连线不会导致已有连线 ID 错位，因此可在 `steps` 的 `update`、`focus`、`effects` 中安全引用，例如：
+连线省略显式 `id:` 前缀时，编译器会根据两端锚点自动生成确定性 ID `<fromAnchor>-><toAnchor>`（平行边自动追加 `#2`、`#3`）。增删其它连线不会导致已有连线 ID 错位，因此可在 `step` 的 `patch`、`focus`、`travel` 中直接引用：
 
-```json
-{
-  "connections": [
-    { "from": "gateway@right", "to": "redis@left", "label": "GET sku:42" }
-  ],
-  "steps": [
-    {
-      "caption": "网关查询缓存",
-      "effects": [{ "travel": "gateway->redis", "token": { "label": "MISS" } }]
-    }
-  ]
-}
+```yaml
+gateway@right -> redis@left: "GET sku:42" orthogonal tone=warning
+
+step check_cache "网关查询缓存":
+  travel gateway->redis "MISS" tone=warning
 ```

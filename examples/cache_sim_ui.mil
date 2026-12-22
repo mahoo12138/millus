@@ -1,0 +1,45 @@
+title "多级缓存与熔断降级交互沙盘 (点击网关卡片可展开内部管线)"
+canvas grid pad=36 align=center
+
+control scenario = tabs("缓存命中": "hit", "击穿回源": "miss", "故障熔断": "fault") default="hit" label="流量链路"
+control qps = slider(1..12, 5) step=1 label="入口并发" unit="k QPS"
+control inspect_gw = toggle(false) label="展开网关内部"
+control probe = action("发送探测脉冲") tone=primary -> travel(client->gateway, "${qps}k req/s", tone=primary), pulse(gateway, tone=accent)
+
+card client "Browser / App" icon=globe badge="${qps}k QPS" body="并发请求热点详情 /sku/42" tone=primary/soft shadow=sm:
+  on click: travel(client->gateway, "${qps}k req/s", tone=primary), pulse(gateway, tone=primary)
+
+# 折叠态网关（点击可原地 Magic Move 展开为内部管线 Group）
+card gateway "API Gateway (点击展开)" icon=shield badge="SingleFlight" body="限流鉴权与请求归并 (${qps * 1000} req/s)" @rightOf(client, 68, center) tone=accent/soft shadow=sm when="!inspect_gw":
+  on click: toggle(inspect_gw)
+
+# 展开态网关内部管线（点击可收起）
+group gateway "API Gateway 内部管线 (点击收起)" @rightOf(client, 68, center) layout=col gap=14 tone=accent/dashed when="inspect_gw":
+  on click: toggle(inspect_gw)
+  card gw_limiter "1. TokenBucket 限流器" icon=sliders badge="Pass" body="放行 ${qps}k QPS 合法流量" tone=info/soft
+  card gw_coalesce "2. SingleFlight 归并器" icon=layers badge="Coalesce" body="同 Key 并发归并为单次回源" tone=accent/soft
+
+# 三种缓存节点状态变体（同 ID `redis` 自动支持 Magic Move 原地切换）
+card redis "Redis Cluster" icon=zap badge="HIT · 0.4ms" body="L1 内存直接命中，吞吐 ${qps}k QPS" @rightOf(gateway, 72, start) tone=success/soft shadow=sm when="scenario == 'hit'":
+  on click: set(scenario="miss"), pulse(redis, tone=warning)
+
+card redis "Redis Cluster" icon=zap badge="MISS · TTL=0" body="热点 Key 过期，触发受控回源" @rightOf(gateway, 72, start) tone=warning/soft shadow=sm when="scenario == 'miss'":
+  on click: set(scenario="fault"), pulse(redis, tone=danger)
+
+card redis "Redis Cluster" icon=zap badge="DOWN · 熔断开启" body="连接超时，CircuitBreaker 自动摘除" @rightOf(gateway, 72, start) tone=danger/dashed when="scenario == 'fault'":
+  on click: set(scenario="hit"), pulse(redis, tone=success)
+
+cylinder pg "PostgreSQL Primary" sub="仅承接 1 QPS 回源 (拦截 ${qps * 1000 - 1} 次)" @below(redis, 48, center) tone=primary/soft shadow=sm when="scenario == 'miss'"
+
+card local_lru "进程内 Local LRU" icon=hard-drive badge="Stale-While-Error" body="网关本地陈旧副本兜底 (${qps}k QPS)" @below(redis, 48, center) tone=warning/filled shadow=sm when="scenario == 'fault'"
+
+callout hit_note "零回源开销：100% 流量在 Redis L1 闭环响应" -> redis side=top tone=success when="scenario == 'hit'"
+callout miss_note "SingleFlight 锁保护：${qps}k 并发仅放行 1 条 SQL 穿透至 DB" -> pg side=right tone=primary when="scenario == 'miss'"
+callout fault_note "熔断器打开：切断 Redis 超时重试，自动切流至本地内存兜底" -> local_lru side=right tone=warning when="scenario == 'fault'"
+
+client@right -> gateway@left: "GET /sku/42 (${qps}k/s)" orthogonal tone=primary anim=flow
+gateway@right -> redis@left: "GET sku:42 → 200 HIT" orthogonal tone=success anim=flow when="scenario == 'hit'"
+gateway@right -> redis@left: "GET sku:42 → NIL" orthogonal tone=warning anim=pulse when="scenario == 'miss'"
+gateway@right -> redis@left: "TCP Timeout (Circuit Open)" orthogonal dashed tone=danger when="scenario == 'fault'"
+gateway@bottom -> pg@left: "1 Coalesced SQL + 回写" orthogonal tone=primary anim=pulse when="scenario == 'miss'"
+gateway@bottom -> local_lru@left: "Fallback Read (0.1ms)" orthogonal tone=warning anim=flow when="scenario == 'fault'"

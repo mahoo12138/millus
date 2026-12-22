@@ -20,10 +20,11 @@ const distDir = path.join(rootDir, "dist");
 fs.rmSync(distDir, { recursive: true, force: true });
 fs.mkdirSync(distDir, { recursive: true });
 
-// 1. Multi-entry ESM bundles for package exports (".", "./remark", "./prompt", "./trace")
+// 1. Multi-entry ESM bundles for package exports (".", "./dsl", "./remark", "./prompt", "./trace")
 await esbuild.build({
   entryPoints: {
     index: path.join(rootDir, "src/index.ts"),
+    "dsl/index": path.join(rootDir, "src/dsl/index.ts"),
     "integrations/remark-plugin": path.join(
       rootDir,
       "src/integrations/remark-plugin.ts"
@@ -95,6 +96,8 @@ const outputs = [
   "dist/index.js",
   "dist/index.d.ts",
   "dist/millus.bundle.js",
+  "dist/dsl/index.js",
+  "dist/dsl/index.d.ts",
   "dist/integrations/remark-plugin.js",
   "dist/integrations/remark-plugin.d.ts",
   "dist/schema/ai-prompt.js",

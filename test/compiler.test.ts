@@ -33,6 +33,12 @@ import {
   AiIllustrationElement,
   ELEMENT_TYPES,
   VALID_ELEMENT_TYPES,
+  parseMillusDsl,
+  serializeSpecToDsl,
+  StreamingDslParser,
+  evaluateExpression,
+  interpolateTemplate,
+  evaluateReactiveSpec,
   type IllustrationSpec,
 } from "../src/index.ts";
 import {
@@ -64,8 +70,8 @@ const EXAMPLE_KEYS = [
 ] as const;
 
 function loadExampleSpec(key: string): IllustrationSpec {
-  const raw = fs.readFileSync(new URL(`${key}.json`, EXAMPLES_DIR), "utf8");
-  return JSON.parse(raw) as IllustrationSpec;
+  const raw = fs.readFileSync(new URL(`${key}.mil`, EXAMPLES_DIR), "utf8");
+  return parseMillusDsl(raw);
 }
 
 const lightTheme = resolveThemeTokens(null, "clean");
@@ -1549,6 +1555,8 @@ describe("P0-1 & P1-4: Multi-entry dist artifacts and package exports", () => {
       "index.js",
       "index.d.ts",
       "millus.bundle.js",
+      "dsl/index.js",
+      "dsl/index.d.ts",
       "integrations/remark-plugin.js",
       "integrations/remark-plugin.d.ts",
       "schema/ai-prompt.js",
@@ -2074,5 +2082,211 @@ describe("Step Explainer: Fixed canvas, Array primitive, Magic Move diff & Timin
     const compiled = compileSteppedIllustration(proxySpec, lightTheme);
     assert.equal(compiled.totalSteps, 5);
     assert.ok(compiled.scenes[0].nodes.length >= 1);
+  });
+});
+
+// ============================================================================
+// Millus 2.0: Streaming DSL, Atomic Delta Ops & Interactive Diagrammatic UI
+// ============================================================================
+
+describe("Millus 2.0: Statement-Stream DSL, Incremental Streaming & Reactive Diagrammatic UI", () => {
+  it("streams DSL in arbitrary small byte chunks and compiles valid incremental scenes before EOF", () => {
+    const rawDsl = fs.readFileSync(
+      new URL("cache_sim_ui.mil", EXAMPLES_DIR),
+      "utf8"
+    );
+    const stream = new StreamingDslParser();
+    let intermediateSceneCount = 0;
+    let prevCommitted = 0;
+
+    // Feed in 9-char chunks that slice mid-identifier, mid-string, and mid-arrow
+    for (let i = 0; i < rawDsl.length; i += 9) {
+      const snap = stream.feed(rawDsl.slice(i, i + 9));
+      if (snap.committedLines > prevCommitted) {
+        prevCommitted = snap.committedLines;
+        if (snap.spec.elements.length > 0) {
+          // Prune not-yet-arrived connection endpoints just like Web Component renderStreamingFrame
+          const present = new Set<string>();
+          const collect = (els: IllustrationSpec["elements"]) => {
+            for (const e of els) {
+              if (e.id) present.add(e.id);
+              if ("children" in e && Array.isArray(e.children)) collect(e.children);
+            }
+          };
+          collect(snap.spec.elements);
+          const safePartial: IllustrationSpec = {
+            ...snap.spec,
+            connections: (snap.spec.connections || []).filter((c) => {
+              const fb = c.from.split("@")[0].split(".")[0].trim();
+              const tb = c.to.split("@")[0].split(".")[0].trim();
+              return present.has(fb) && present.has(tb);
+            }),
+          };
+          const partialScene = compileIllustration(safePartial, lightTheme);
+          assert.ok(partialScene.nodes.length >= 1);
+          intermediateSceneCount++;
+        }
+      }
+    }
+
+    const finalSnap = stream.finish();
+    assert.equal(finalSnap.isComplete, true);
+    assert.ok(
+      intermediateSceneCount >= 10,
+      `Expected >= 10 incremental progressive scenes before EOF, got ${intermediateSceneCount}`
+    );
+    assert.deepEqual(finalSnap.spec, parseMillusDsl(rawDsl));
+  });
+
+  it("executes atomic collection delta ops (push, pop, shift, unshift, swap, ptr, reset, appendRow)", () => {
+    const dsl = `
+title "Delta Ops Verification"
+array arr "Sort & Stack" horizontal index=true:
+  item a "10" tone=primary active
+  item b "20"
+  ptr p -> a bottom tone=primary
+
+table log "Trace" @rightOf(arr, 48):
+  headers ["Step", "Status"]
+  row ["0", "init"]
+
+step s1 "Swap and append":
+  arr.reset(active=false)
+  arr.swap("a", "b")
+  arr.push(c "30" tone=success active)
+  arr.ptr(p -> c bottom tone=success)
+  log.appendRow(["1", "pushed"(tone=success, mono)])
+
+step s2 "Pop tail":
+  arr.pop()
+  arr.ptr(p -> a bottom tone=warning)
+`;
+    const spec = parseMillusDsl(dsl);
+    const check = validateIllustrationSpec(spec);
+    assert.equal(check.valid, true, check.errors.join("; "));
+
+    const step0 = resolveStepSpec(spec, 0).spec;
+    const arr0 = step0.elements[0] as { items: Array<{ key: string; active?: boolean }>; pointers: Array<{ at: string }> };
+    assert.deepEqual(
+      arr0.items.map((x) => x.key),
+      ["b", "a", "c"]
+    );
+    assert.equal(arr0.items[1].active, false, "arr.reset(active=false) must clear previous active flag");
+    assert.equal(arr0.items[2].active, true);
+    assert.equal(arr0.pointers[0].at, "c");
+
+    const tbl0 = step0.elements[1] as { rows: unknown[][] };
+    assert.equal(tbl0.rows.length, 2);
+    assert.deepEqual(tbl0.rows[1][1], { text: "pushed", tone: "success", mono: true });
+
+    const step1 = resolveStepSpec(spec, 1).spec;
+    const arr1 = step1.elements[0] as { items: Array<{ key: string }>; pointers: Array<{ at: string }> };
+    assert.deepEqual(
+      arr1.items.map((x) => x.key),
+      ["b", "a"]
+    );
+    assert.equal(arr1.pointers[0].at, "a");
+
+    // Round-trip via serializeSpecToDsl preserves all ops
+    const roundTripped = parseMillusDsl(serializeSpecToDsl(spec));
+    assert.deepEqual(resolveStepSpec(roundTripped, 0).spec, step0);
+  });
+
+  it("evaluates reactive Diagrammatic UI controls, conditional variants, clickable nodes, and blocks unsafe expressions", () => {
+    const simSpec = loadExampleSpec("cache_sim_ui");
+    const check = validateIllustrationSpec(simSpec);
+    assert.equal(check.valid, true, check.errors.join("; "));
+    assert.equal(simSpec.controls?.length, 4);
+
+    // 1. Default state: scenario="hit", qps=5, inspect_gw=false
+    const hitScene = compileIllustration(simSpec, lightTheme);
+    const gwCollapsed = hitScene.nodes.find((n) => n.id === "gateway")!;
+    assert.equal(gwCollapsed.type, "card");
+    assert.equal(gwCollapsed.clickable, true, "Node with on click must set clickable=true");
+    assert.equal(hitScene.nodes.some((n) => n.id === "pg"), false, "PostgreSQL node hidden on cache hit");
+    const hitSvg = renderSceneGraphToSvgString(hitScene);
+    assert.ok(hitSvg.includes("5k QPS"), "Template ${qps}k QPS must interpolate default slider value 5");
+    assert.ok(hitSvg.includes('data-clickable="true"'), "Clickable node must emit data-clickable attribute");
+
+    // 2. Switch state: scenario="miss", qps=9, inspect_gw=true (drill-down expands card -> group!)
+    const missScene = compileIllustration(simSpec, lightTheme, {
+      state: { scenario: "miss", qps: 9, inspect_gw: true },
+    });
+    const gwExpanded = missScene.nodes.find((n) => n.id === "gateway")!;
+    assert.equal(gwExpanded.type, "group", "Toggling inspect_gw=true must swap gateway card to expanded group");
+    assert.equal(gwExpanded.children.length, 2);
+    assert.equal(missScene.nodes.some((n) => n.id === "pg"), true, "PostgreSQL node enters on cache miss");
+    const missSvg = renderSceneGraphToSvgString(missScene);
+    assert.ok(missSvg.includes("拦截 8999 次"), "Arithmetic template ${qps * 1000 - 1} must evaluate 9*1000-1 = 8999");
+
+    // 3. Expression security & non-state template preservation
+    assert.throws(
+      () => evaluateExpression("constructor", {}),
+      /Forbidden identifier/
+    );
+    assert.throws(
+      () => evaluateExpression("__proto__", {}),
+      /Forbidden identifier/
+    );
+    assert.equal(
+      interpolateTemplate("echo ${HOME} && qps=${qps * 2}", { qps: 4 }),
+      "echo ${HOME} && qps=8",
+      "Unknown shell variables like ${HOME} must remain untouched while known state variables interpolate"
+    );
+
+    // Code block literals containing JS `${...}` must never be mutated by evaluateReactiveSpec
+    const codeWithTpl: IllustrationSpec = {
+      controls: [{ id: "x", type: "slider", min: 1, max: 5, default: 3 }],
+      elements: [
+        {
+          id: "cb",
+          type: "code-block",
+          code: "console.log(`val=${x}`);",
+        },
+      ],
+    };
+    const evalCode = evaluateReactiveSpec(codeWithTpl, { x: 4 }).spec;
+    assert.equal(
+      (evalCode.elements[0] as { code: string }).code,
+      "console.log(`val=${x}`);"
+    );
+  });
+
+  it("supports ```millus fences in Remark and guards against </script> breakout", () => {
+    const dslTree: MdastNode = {
+      type: "root",
+      children: [
+        {
+          type: "code",
+          lang: "millus",
+          value: `card a "Client" tone=primary/soft\ncard b "Server" @rightOf(a, 48)\na@right -> b@left: "RPC"`,
+        },
+      ],
+    };
+    remarkAiIllustration({ defaultPreset: "clean" })(dslTree);
+    const outHtml = dslTree.children![0].value || "";
+    assert.ok(
+      outHtml.includes('<script type="text/millus">'),
+      "Standard DSL block should embed compact text/millus script"
+    );
+
+    // Malicious </script> inside DSL automatically falls back to escaped application/json
+    const breakoutTree: MdastNode = {
+      type: "root",
+      children: [
+        {
+          type: "code",
+          lang: "millus",
+          value: `card evil "</script><script>alert(1)</script>"`,
+        },
+      ],
+    };
+    remarkAiIllustration({ defaultPreset: "clean" })(breakoutTree);
+    const safeHtml = breakoutTree.children![0].value || "";
+    assert.ok(
+      !safeHtml.includes("<script>alert(1)"),
+      "Remark output must never allow </script> breakout"
+    );
+    assert.ok(safeHtml.includes('<script type="application/json">'));
   });
 });

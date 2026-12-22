@@ -1,0 +1,39 @@
+title "LeetCode 42. 接雨水 (Hard) — 单调递减栈按层水平消解过程图解"
+canvas dots pad=36
+
+code trap_code "trap_rain_water.ts — O(n) 单调递减栈解法" lang=ts highlight=[2, 5, 6, 7] tone=primary shadow=sm:
+  ~~~
+  while (stk.length && h[i] > h[stk[stk.length - 1]]) {
+    const bot = stk.pop()!;           // 1. 弹出凹槽谷底下标
+    if (!stk.length) break;           // 左侧无挡板则无法蓄水
+    const left = stk[stk.length - 1]; // 2. 栈顶即为左高墙下标
+    const w = i - left - 1;           // 3. 水平蓄水跨度 w
+    const dh = Math.min(h[left], h[i]) - h[bot]; // 4. 木桶水深 dh
+    ans += w * dh;                    // 5. 按层累加矩形雨水面积
+  }
+  ~~~
+
+callout note_wood "核心不变量：栈内下标高度严格单调递减；一旦遇到更高右墙 h[i]，即刻结算左右墙夹住的水平雨水层！" -> trap_code.line_6 side=top tone=warning
+
+queue mono_stk "单调递减栈 stk (存储柱子下标)" sub="栈底 [ idx=1(h=2), idx=2(h=1), idx=3(h=0) ] 栈顶 ← i=4(h=3) 触发连续弹栈" @below(trap_code, 44, start) tone=accent/soft
+
+table trace_matrix "当扫描至右墙 i = 4 (height[4] = 3) 时的两轮弹栈消解轨迹" @rightOf(trap_code, 68, start) tone=primary/outlined:
+  headers ["消解轮次", "弹出谷底 bot", "左高墙 left", "水平跨度 w", "净水深 dh", "本层蓄水量"]
+  row ["第 1 轮弹栈", "idx=3 (h=0)"(tone=warning), "idx=2 (h=1)", "4 - 2 - 1 = 1", "min(1, 3) - 0 = 1", "+1 (总计 1)"(tone=success)]
+  row ["第 2 轮弹栈", "idx=2 (h=1)"(tone=warning), "idx=1 (h=2)", "4 - 1 - 1 = 2", "min(2, 3) - 1 = 1", "+2 (总计 3)"(tone=success)]
+  row ["第 3 轮弹栈", "idx=1 (h=2)"(tone=neutral), "栈空 break", "无左墙挡板", "0 (左侧溢出)", "+0 (i=4 入栈)"(tone=info)]
+
+bitfield elevation_bits "柱高数组 height[0..5] 扫描窗口与水位填平状态" bits=48 @below(trace_matrix, 44, start):
+  field "i=0 (h=0)" 8 value="无左墙" tone=neutral
+  field "i=1 (h=2)" 8 value="左高墙" tone=primary
+  field "i=2 (h=1)" 8 value="蓄水+1" tone=info
+  field "i=3 (h=0)" 8 value="蓄水+2" tone=info
+  field "i=4 (h=3)" 8 value="当前右墙" tone=success
+  field "i=5 (h=1)" 8 value="待扫描" tone=neutral
+
+trap_code.line_2@bottom -> mono_stk@top: "stk.pop() 弹出谷底" tone=warning anim=pulse
+trap_code.line_5@right -> trace_matrix.cell_0_3@left: "计算跨度 w" tone=primary
+trap_code.line_6@right -> trace_matrix.cell_1_4@left: "木桶高差 dh" tone=info
+trap_code.line_7@right -> trace_matrix.cell_1_5@left: "累加 w × dh" tone=success anim=pulse/fast
+mono_stk@right -> elevation_bits@left: "维护单调递减栈" tone=accent
+elevation_bits.field_5@top -> trace_matrix.cell_1_5@bottom: "右墙 h[4]=3 触发结算" tone=success

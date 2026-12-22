@@ -1,0 +1,45 @@
+title "React 18 Fiber 并发时间切片与 Vue 3 编译期 PatchFlags 靶向更新"
+canvas dots pad=36
+
+code vue_sfc "App.vue → compile() 编译产物" lang=ts highlight=[2, 4, 5] tone=success shadow=sm:
+  ~~~
+  const _hoisted_1 = createVNode("h1", null, "Static");
+  export function render(_ctx) {
+    return (openBlock(), createElementBlock("div", null, [
+      _hoisted_1,
+      createElementVNode("span", null, _ctx.msg, 1 /* TEXT */)
+    ]));
+  }
+  ~~~
+
+callout note_patch "编译期静态分析注入 1 /* TEXT */ 位标记，Diff 时直接跳过静态子树！" -> vue_sfc.line_5 side=top tone=warning
+
+bitfield patch_flags "Vue 3 PatchFlags 32-bit 靶向位掩码" bits=32 @below(vue_sfc, 44, start):
+  field "TEXT" 4 value="0x01" tone=success
+  field "CLASS" 4 value="0x02" tone=info
+  field "STYLE" 4 value="0x04" tone=primary
+  field "PROPS" 8 value="0x08" tone=warning
+  field "HOISTED" 12 value="-1 静态" tone=neutral
+
+group vue_runtime "Vue 3 运行时 Block Tree 靶向 Patch" @rightOf(vue_sfc, 68, start) layout=col gap=16 tone=success/dashed:
+  card static_hoist "1. Static Hoisting 静态提升" icon=layers badge="0 Diff" body="_hoisted_1 在模块初始化时仅创建一次，重渲染直接复用引用" tone=neutral/soft
+  card block_patch "2. dynamicChildren 扁平靶向遍历" icon=zap badge="O(动态节点)" body="绕过 VNode 树层级递归，仅对 dynamicChildren 数组执行位与更新" tone=success/soft
+
+group react_fiber "React 18 Fiber 并发时间切片管线 (WorkLoop)" @below(patch_flags, 48, start) layout=row gap=24 tone=primary/outlined:
+  queue lane_queue "Scheduler Lane 队列" sub="MessageChannel 5ms 宏任务切片" tone=info/soft
+  card render_phase "Render Phase (可中断异步)" icon=cpu badge="workInProgress" body="beginWork 向下递推 → completeWork 向上归并构建双缓冲 Fiber 树" tone=primary/soft
+  card commit_phase "Commit Phase (同步原子上屏)" icon=check badge="SubtreeFlags" body="beforeMutation → mutation(DOM 变更) → layout(切换 current 指针)" tone=accent/soft
+
+table compare_matrix "React Fiber vs Vue 3 编译优化核心复杂度对比" @rightOf(vue_runtime, 64, start) tone=primary/outlined:
+  headers ["对比维度", "React 18 Concurrent", "Vue 3 Block Tree"]
+  row ["核心策略", "运行时时间切片 (Time Slicing)"(tone=primary), "编译期静态分析 (AOT Hints)"(tone=success)]
+  row ["Diff 粒度", "组件级 Fiber 树 + SubtreeFlags", "dynamicChildren 靶向直达"(tone=success)]
+  row ["中断能力", "shouldYield() 5ms 随时让出主线程"(tone=info), "同步极速完成 (单次更新耗时极短)"]
+
+vue_sfc.line_1@right -> static_hoist@left: "常量 VNode 提升" dashed tone=neutral
+vue_sfc.line_5@right -> block_patch@left: "收集至 dynamicChildren" tone=success anim=pulse/fast
+patch_flags.field_1@right -> block_patch@bottom: "flag & TEXT 位判断" tone=success
+lane_queue@right -> render_phase@left: "消费高优 Lane" tone=info anim=flow
+render_phase@right -> commit_phase@left: "finishedWork 就绪" tone=primary anim=pulse
+block_patch@right -> compare_matrix.cell_1_2@left: "跳过静态子树" tone=success
+commit_phase@top -> compare_matrix.cell_2_1@bottom: "双缓冲指针切换" tone=primary

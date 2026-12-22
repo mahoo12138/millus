@@ -1,8 +1,8 @@
 /**
  * Remark / MDX Build-Time Plugin (millus/remark)
- * Transforms ```illustration JSON/YAML code blocks into <ai-illustration> custom elements,
- * with built-in YAML/Loose-JSON parsing, CSS-variable SSR SVG fallback for Zero-CLS & dark-mode parity,
- * safe JSON script escaping, and MDX v2+ mdxJsxFlowElement output support.
+ * Transforms ```millus / ```illustration code blocks into <ai-illustration> custom elements,
+ * supporting streaming-first Millus DSL (as well as legacy YAML/JSON), CSS-variable SSR SVG fallback
+ * for Zero-CLS & dark-mode parity, safe script escaping, and MDX v2+ mdxJsxFlowElement output.
  */
 
 import {
@@ -13,6 +13,7 @@ import {
   type PresetStyle,
   type StepSceneMeta,
 } from "../schema/spec.ts";
+import { isMillusDslText, serializeSpecToDsl } from "../dsl/index.ts";
 import { compileIllustration } from "../compiler/index.ts";
 import {
   compileSteppedIllustration,
@@ -201,13 +202,15 @@ export function remarkAiIllustration(
         const child = node.children[i];
         if (
           child.type === "code" &&
-          (child.lang === "illustration" || child.lang === "ai-illustration")
+          (child.lang === "millus" ||
+            child.lang === "illustration" ||
+            child.lang === "ai-illustration")
         ) {
           const raw = (child.value || "").trim();
           let parsed: unknown;
 
           try {
-            if (!raw.startsWith("{") && options.parseYaml) {
+            if (!raw.startsWith("{") && !isMillusDslText(raw) && options.parseYaml) {
               parsed = options.parseYaml(raw);
             } else {
               parsed = parseIllustrationSpecText(raw);
@@ -297,7 +300,7 @@ export function remarkAiIllustration(
             attrs.push({
               type: "mdxJsxAttribute",
               name: "spec",
-              value: JSON.stringify(check.spec),
+              value: serializeSpecToDsl(check.spec).trim(),
             });
             if (prerenderSvg && ssrWidth > 0 && ssrHeight > 0) {
               attrs.push({
@@ -360,7 +363,11 @@ export function remarkAiIllustration(
               children: mdxChildren,
             };
           } else {
-            const serialized = serializeSpecForHtmlScript(check.spec);
+            const dslText = serializeSpecToDsl(check.spec).trim();
+            const hasUnsafeScriptBreakout = /<\/script|<!--/i.test(dslText);
+            const scriptPayload = hasUnsafeScriptBreakout
+              ? `<script type="application/json">${serializeSpecForHtmlScript(check.spec)}</script>`
+              : `<script type="text/millus">\n${dslText}\n</script>`;
             const presetAttr = defaultPreset
               ? ` preset="${escapeHtmlAttr(defaultPreset)}"`
               : "";
@@ -375,7 +382,7 @@ export function remarkAiIllustration(
 
             node.children[i] = {
               type: "html",
-              value: `<${tagName}${presetAttr} responsive="${escapeHtmlAttr(responsive)}"${ssrSizeAttrs}><script type="application/json">${serialized}</script>${ssrFallbackHtml}${storyboardHtml}</${tagName}>`,
+              value: `<${tagName}${presetAttr} responsive="${escapeHtmlAttr(responsive)}"${ssrSizeAttrs}>${scriptPayload}${ssrFallbackHtml}${storyboardHtml}</${tagName}>`,
             };
           }
         } else {

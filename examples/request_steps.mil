@@ -1,0 +1,37 @@
+title "缓存击穿防护链路 — 逐步演进与动态拓扑展示"
+canvas grid pad=36 align=center
+playback morph 500ms stepDuration=2600ms focus=step highlight=step poster=last
+
+card client "Browser / App" icon=globe badge="HTTPS" body="并发请求热点商品详情" tone=primary/soft shadow=sm
+
+card gateway "API Gateway" icon=shield badge="SingleFlight" body="合并相同 Key 的并发回源" @rightOf(client, 68, center) tone=accent/soft shadow=sm enter=1
+
+card redis "Redis Cluster" icon=zap badge="L1 Cache" body="热点 Key 过期 (Cache Miss)" @rightOf(gateway, 68, start) tone=warning/soft shadow=sm enter=2
+
+cylinder pg "PostgreSQL" sub="Primary Read" @below(redis, 44, center) tone=success/soft shadow=sm enter=3
+
+client@right -> gateway@left: "GET /sku/42" orthogonal tone=primary
+gateway@right -> redis@left: "GET sku:42" orthogonal tone=warning
+gateway@bottom -> pg@left: "仅放行 1 次 SQL" orthogonal tone=success
+
+step s_client "大促流量瞬间涌入，数百个客户端同时请求同一个热点商品 /sku/42。" chapter="1. 请求进入"
+
+step s_gateway "流量先进入 API Gateway，SingleFlight 按 Key 将并发请求归并为单次查询。" chapter="1. 请求进入":
+  travel client->gateway "×500 req" tone=primary
+
+step s_redis_miss "网关先查 Redis 缓存：热点 Key 恰好过期，触发 Cache Miss！" chapter="2. 缓存未命中":
+  focus gateway, redis, gateway->redis persist
+  travel gateway->redis "MISS" tone=warning
+  pulse redis tone=warning delay=520ms
+
+step s_db_fallback "SingleFlight 仅放行 1 条回源 SQL 到 PostgreSQL，其余 499 个请求共享同一份结果。" chapter="3. 受控回源":
+  focus none
+  highlight pg, gateway->pg
+  travel gateway->pg "1 SQL" tone=success
+  pulse pg tone=success delay=520ms
+
+step s_warm "查询结果异步回写 Redis 并加随机 TTL 抖动，后续流量全部命中缓存！" chapter="4. 回写缓存":
+  highlight redis, gateway->redis
+  patch redis badge="HIT · TTL 300s" body="热点 Key 已重建，命中率 99.9%" tone=success/soft
+  patch gateway->redis label="SET + HIT" tone="success" anim=flow
+  travel gateway->redis "200 OK" tone=success

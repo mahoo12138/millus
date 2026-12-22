@@ -18,6 +18,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/millus.bundle.js"
     },
+    "./dsl": {
+      "types": "./dist/dsl/index.d.ts",
+      "import": "./dist/dsl/index.js"
+    },
     "./remark": {
       "types": "./dist/integrations/remark-plugin.d.ts",
       "import": "./dist/integrations/remark-plugin.js"

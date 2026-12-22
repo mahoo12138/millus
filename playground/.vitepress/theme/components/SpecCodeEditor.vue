@@ -5,10 +5,10 @@ import { useData } from "vitepress";
 const props = withDefaults(
   defineProps<{
     modelValue: string;
-    language?: "json" | "yaml";
+    language?: "millus" | "yaml" | "json";
   }>(),
   {
-    language: "json",
+    language: "millus",
   }
 );
 
@@ -222,7 +222,7 @@ async function initEditor() {
       tabInsert,
       EditorView.lineWrapping,
       languageCompartment.of(
-        props.language === "yaml" ? yamlExtFactory() : jsonExtFactory()
+        props.language === "json" ? jsonExtFactory() : yamlExtFactory()
       ),
       themeCompartment.of(isDark.value ? darkThemeExt : lightThemeExt),
       updateListener,
@@ -269,7 +269,7 @@ watch(
     if (!editorView || !languageCompartment) return;
     editorView.dispatch({
       effects: languageCompartment.reconfigure(
-        lang === "yaml" ? yamlExtFactory() : jsonExtFactory()
+        lang === "json" ? jsonExtFactory() : yamlExtFactory()
       ),
     });
   }

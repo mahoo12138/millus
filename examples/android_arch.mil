@@ -1,0 +1,34 @@
+title "Android 系统五层架构全景与 Binder IPC / HAL 跨层通信拓扑"
+canvas grid pad=36
+
+group app_tier "1. System Apps & Jetpack Compose 应用层" layout=row gap=20 tone=primary/outlined:
+  card compose_ui "Jetpack Compose / View 树" icon=sparkles badge="UI Thread" body="Choreographer 接收 VSync 信号 → 执行测量、布局与 RenderNode 录制" tone=primary/soft
+  card activity_thread "ActivityThread & Looper" icon=layers badge="App Process" body="epoll 驱动主线程 MessageQueue，通过 ApplicationThread 响应 AMS 调度" tone=info/soft
+
+group fw_tier "2. Java API Framework (system_server 核心系统服务层)" @below(app_tier, 44, start) layout=row gap=20 tone=secondary/outlined:
+  card wms_svc "WindowManagerService (WMS)" icon=layers badge="WindowToken" body="管理全局窗口 Surface 树、Z-Order 层级与 InputDispatcher 触控分发" tone=secondary/soft
+  card atms_svc "ActivityTaskManager (ATMS)" icon=cpu badge="AMS / PMS" body="管控 Activity 任务栈生命周期、进程 OomAdj 优先级与包管理服务" tone=primary/soft
+
+group native_tier "3. Native Daemons & Android Runtime (ART 虚拟机与图形合成)" @below(fw_tier, 44, start) layout=row gap=20 tone=accent/outlined:
+  card surface_flinger "SurfaceFlinger & RenderEngine" icon=zap badge="BLASTBufferQueue" body="消费各应用 GraphicBuffer 图层 → 构建合成列表委托 HWC 硬件叠层" tone=accent/soft
+  card art_runtime "Android Runtime (ART) & Zygote" icon=code badge="AOT + JIT" body="dex2oat 混合编译、Generational CC 并发垃圾回收与写时复制进程孵化" tone=warning/soft
+
+queue binder_ipc_bus "Binder IPC 零拷贝通信总线" sub="mmap 128KB 内核映射 (仅一次拷贝) + AIDL ServiceManager 寻址" @rightOf(fw_tier, 68, center) tone=info/soft
+
+table hal_matrix "4. Hardware Abstraction Layer (AIDL / HIDL 硬件抽象层)" @below(binder_ipc_bus, 44, start) tone=success/outlined:
+  headers ["HAL 子系统", "IPC 传输机制", "独立守护进程"]
+  row ["Composer HAL", "AIDL + Fence 同步栅栏"(tone=accent), "vendor.hwcomposer-service"]
+  row ["Camera HAL3", "FMQ 快速消息队列 + Gralloc"(tone=primary), "camerahalserver"]
+  row ["Audio / NNAPI", "ashmem 匿名共享内存"(tone=success), "audioserver / neuralnetworks"]
+
+cylinder linux_kernel "5. Linux Kernel (Binder Driver / DRM-KMS / ION-DMA-BUF / WakeLocks)" sub="安全隔离 (SELinux) + 内存共享 (dma_buf) + 硬件设备驱动" @below(native_tier, 48, center) tone=success/soft shadow=md
+
+compose_ui@bottom -> wms_svc@top: "relayoutWindow" tone=primary
+activity_thread@bottom -> atms_svc@top: "IActivityClientController" tone=info
+wms_svc@bottom -> surface_flinger@top: "BLAST 图层事务" tone=accent anim=pulse
+atms_svc@bottom -> art_runtime@top: "Zygote Socket 孵化" tone=warning
+atms_svc@right -> binder_ipc_bus@left: "Binder 事务分发" tone=info anim=flow
+binder_ipc_bus@bottom -> hal_matrix@top: "跨进程 Vendor AIDL" tone=info
+surface_flinger@right -> hal_matrix.cell_0_0@left: "validateDisplay / present" tone=accent anim=pulse/fast
+surface_flinger@bottom -> linux_kernel@top: "DRM/KMS 原子翻页" tone=success
+hal_matrix@bottom -> linux_kernel@right: "ioctl / dma_buf 驱动调用" tone=success

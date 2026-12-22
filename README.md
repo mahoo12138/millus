@@ -19,11 +19,13 @@
 
 ---
 
-**millus** 让 AI（或开发者）通过结构化的 `IllustrationSpec`（JSON / YAML）描述技术架构、协议时序、内存位域、代码注解与数据流，由编译器自动完成布局求解与正交/曲线路由，并在浏览器端通过 `<ai-illustration>` Web Component 自适应宿主博客的明暗主题与视口宽度。
+**millus** 让 AI（或开发者）通过面向流式优化的高密度 **Millus DSL**（`.mil`）描述技术架构、协议时序、内存位域、代码注解、逐步算法演进与可交互仿真沙盘，由编译器自动完成布局求解与正交/曲线路由，并在浏览器端通过 `<ai-illustration>` Web Component 自适应宿主博客的明暗主题与视口宽度。
 
 ## 核心特性
 
-- **语义化声明式 Schema**：告别手写原生 SVG 与像素级坐标计算，使用语义色板（`primary`、`secondary`、`accent`、`success`、`warning`、`danger`、`info`、`neutral`）与表面变体（`soft`、`filled`、`outlined`、`dashed`、`ghost`）。
+- **流式行级 DSL（告别冗余 JSON）**：每行即一条完整语义提交（无需等待根级 `}` 闭合），相比 JSON 节省 60%–75% Token，支持大模型逐行流式生成与画布实时生长动画（`beginStream` / `appendStreamChunk` / `streaming`）。
+- **可交互图解沙盘（Diagrammatic UI）**：内置 `control`（`tabs` / `select` / `slider` / `toggle` / `action`）、安全响应式表达式（`when` 与 `${expr}`）及画布节点点击动作（`on click` 原地下钻展开子图、触发令牌脉冲），所有状态变更自动衔接 Magic Move 弹簧转场。
+- **语义化声明式着色**：告别手写原生 SVG 与像素级坐标计算，使用语义色板（`primary`、`secondary`、`accent`、`success`、`warning`、`danger`、`info`、`neutral`）与表面变体（`tone=primary/soft`、`filled`、`outlined`、`dashed`、`ghost`）。
 - **自动布局与智能路由**：支持 `flex` / `grid` / `free` 容器布局及相对定位（`rightOf` / `leftOf` / `below` / `above`）；支持 `orthogonal` / `curved` / `straight` 边路由、百分比端口（如 `nodeA@right:30%`）以及数据流动画（`flow` / `pulse` / `bidirectional`）。
 - **子锚点级连线（Sub-Anchor）**：可直接从代码块特定行（`code1.line_2@right`）、表格单元格（`tbl.cell_1_0`）、位域字段（`pkt.field_0`）或终端输出行发起连线与标注。
 - **零依赖主题自适应**：内置 `ThemeObserver`，自动感知宿主页面 CSS 变量变化，无缝适配自定义博客、VitePress、Astro Starlight、Docusaurus 与 Tailwind 主题。
@@ -40,19 +42,16 @@
 <script type="module" src="./dist/millus.bundle.js"></script>
 
 <ai-illustration preset="clean" responsive="reflow">
-  <script type="application/json">
-    {
-      "title": "Request Pipeline",
-      "elements": [
-        { "id": "client", "type": "card", "title": "Client", "icon": "globe", "style": { "tone": "primary", "variant": "soft" } },
-        { "id": "api", "type": "card", "title": "API Gateway", "icon": "server", "place": { "rightOf": "client", "gap": 64, "align": "center" }, "style": { "tone": "accent", "variant": "soft" } },
-        { "id": "db", "type": "cylinder", "label": "PostgreSQL", "place": { "rightOf": "api", "gap": 64, "align": "center" }, "style": { "tone": "success", "variant": "soft" } }
-      ],
-      "connections": [
-        { "from": "client@right", "to": "api@left", "label": "HTTPS", "routing": "orthogonal", "animation": { "type": "flow" } },
-        { "from": "api@right", "to": "db@left", "label": "SQL", "routing": "orthogonal" }
-      ]
-    }
+  <script type="text/millus">
+    title "Request Pipeline"
+    control qps = slider(1..10, 4) label="并发流量" unit="k QPS"
+
+    card client "Client" icon=globe badge="${qps}k/s" tone=primary/soft
+    card api "API Gateway" icon=server @rightOf(client, 64, center) tone=accent/soft
+    cylinder db "PostgreSQL" @rightOf(api, 64, center) tone=success/soft
+
+    client@right -> api@left: "HTTPS" orthogonal anim=flow
+    api@right -> db@left: "SQL" orthogonal
   </script>
 </ai-illustration>
 ```

@@ -662,6 +662,9 @@ function renderSceneNodeTree(
   }
 
   const nodeClasses = ["ai-ill-node"];
+  if (node.clickable) {
+    nodeClasses.push("is-clickable");
+  }
   if (visuals.hasFocus) {
     nodeClasses.push(visuals.focusNodes.has(node.id) ? "is-active" : "is-dimmed");
   }
@@ -669,6 +672,7 @@ function renderSceneNodeTree(
     nodeClasses.push("is-step-highlighted");
   }
   const nodeClassStr = nodeClasses.join(" ");
+  const clickableAttr = node.clickable ? ' data-clickable="true"' : "";
 
   const { style, shape } = node;
   const w = safeNum(node.width);
@@ -706,7 +710,7 @@ function renderSceneNodeTree(
       ? `<path d="${escapeAttr(generateRoughRectStrokePath(0, 0, w, h, node.id, roughness))}" fill="none" stroke="${stroke}" stroke-width="${strokeWidth}"${dashAttr} />`
       : `<rect x="0" y="0" width="${w}" height="${h}" rx="${r}" fill="none" stroke="${stroke}" stroke-width="${strokeWidth}"${dashAttr} />`;
 
-    return `${calloutLink}<g class="${nodeClassStr}" data-node-id="${escapeAttr(node.id)}" data-node-type="${escapeAttr(node.type)}" transform="translate(${nx.toFixed(1)}, ${ny.toFixed(1)})" opacity="${opacity}">
+    return `${calloutLink}<g class="${nodeClassStr}" data-node-id="${escapeAttr(node.id)}" data-node-type="${escapeAttr(node.type)}"${clickableAttr} transform="translate(${nx.toFixed(1)}, ${ny.toFixed(1)})" opacity="${opacity}">
     <clipPath id="${clipId}"><rect x="0" y="0" width="${w}" height="${h}" rx="${r}" /></clipPath>
     ${bgSvg}
     <g clip-path="url(#${clipId})">${decsSvg}</g>
@@ -716,7 +720,7 @@ function renderSceneNodeTree(
 
   const shapeSvg = renderNodeShape(node, roughness, prefix);
 
-  return `${calloutLink}<g class="${nodeClassStr}" data-node-id="${escapeAttr(node.id)}" data-node-type="${escapeAttr(node.type)}" transform="translate(${nx.toFixed(1)}, ${ny.toFixed(1)})" opacity="${opacity}">
+  return `${calloutLink}<g class="${nodeClassStr}" data-node-id="${escapeAttr(node.id)}" data-node-type="${escapeAttr(node.type)}"${clickableAttr} transform="translate(${nx.toFixed(1)}, ${ny.toFixed(1)})" opacity="${opacity}">
     ${shapeSvg}
     ${decsSvg}
   </g>${childrenSvg}`;
@@ -1095,6 +1099,9 @@ export function renderSceneGraphToSvgString(
     }
     .ai-ill-node, .ai-ill-edge-label {
       cursor: pointer;
+    }
+    .ai-ill-node.is-clickable:hover {
+      filter: drop-shadow(0 2px 6px ${activeSubAnchorColor});
     }
     .ai-ill-subanchor {
       cursor: pointer;

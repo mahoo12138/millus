@@ -1,0 +1,30 @@
+title "构建期与运行时协同 AI 插画管线"
+canvas dots pad=32
+
+code mdx_source "post.mdx" lang=yaml highlight=[2, 3, 4, 5] tone=primary shadow=sm:
+  ~~~
+  # 架构解析
+  ```illustration
+  elements:
+    - id: api_gw
+      type: card
+  ```
+  ~~~
+
+group runtime_group "<ai-illustration> 浏览器运行时" @rightOf(mdx_source, 54, center) layout=col gap=16 tone=primary/dashed:
+  card theme_observer "1. ThemeObserver 主题嗅探" icon=sparkles badge="Reactive" body="监听 html.dark 与宿主 CSS 变量变化" tone=info/soft
+  card layout_engine "2. 混合布局与正交寻路" icon=layers body="Canvas 真实字体测量 → 拓扑求解" tone=primary/soft
+
+table token_table "运行时主题 Token 映射表" @rightOf(runtime_group, 54, start) tone=success/outlined:
+  headers ["语义 Token", "宿主变量绑定"]
+  row ["primary", "var(--blog-primary)"(tone=primary)]
+  row ["surface", "var(--blog-card-bg)"(tone=success)]
+
+card svg_dom "响应式 SVG DOM" icon=cpu badge="60fps" body="支持代码行联动高亮、流光粒子与 2x PNG 导出" @below(token_table, 28, start) tone=success/filled shadow=md
+
+callout note_1 "按行号 mdx_source.line_2 直接引出箭头，无需手算坐标！" -> mdx_source.line_2 side=top tone=warning
+
+e1: mdx_source.line_2@right -> theme_observer@left: "JSON Spec" curved tone=primary anim=pulse
+e2: theme_observer@right -> token_table.cell_0_1@left: "getComputedStyle" orthogonal dashed tone=info anim=flow
+e3: theme_observer@bottom -> layout_engine@top: "重算色彩与度量" tone=primary
+e4: layout_engine@right -> svg_dom@left: "渲染 SceneGraph" orthogonal tone=success anim=pulse/fast

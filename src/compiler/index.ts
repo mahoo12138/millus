@@ -15,6 +15,7 @@ import {
   type SceneNode,
 } from "../schema/spec.ts";
 import { TextMeasurer } from "../runtime/text-measurer.ts";
+import { evaluateReactiveSpec } from "../dsl/expr.ts";
 import { HybridLayoutSolver, type LayoutOptions } from "./layout-solver.ts";
 import { routeConnections } from "./edge-router.ts";
 import { buildFocusAdjacency } from "./adjacency-builder.ts";
@@ -120,11 +121,12 @@ function measureEdgesEnvelope(edges: SceneEdge[]): {
 }
 
 export function compileIllustration(
-  spec: IllustrationSpec,
+  rawSpec: IllustrationSpec,
   theme: ResolvedThemeTokens,
   options: LayoutOptions = {},
   measurer = new TextMeasurer()
 ): SceneGraph {
+  const { spec } = evaluateReactiveSpec(rawSpec, options.state);
   const compact = options.compactViewport ?? false;
   const layoutSolver = new HybridLayoutSolver(measurer, theme);
   const layoutResult = layoutSolver.solve(spec, options);

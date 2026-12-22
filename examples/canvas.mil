@@ -1,0 +1,17 @@
+title "自由几何图形与分布式鉴权网关"
+canvas dots pad=36
+
+circle client_node "Client" sub="HTTPS" tone=info/soft shadow=sm
+
+diamond waf_check "JWT 校验" @rightOf(client_node, 48, center) tone=warning/soft
+
+window mesh_cluster "Service Mesh Pod" url="mesh://internal.prod:8443" @rightOf(waf_check, 56, center) layout=row gap=18 tone=primary/outlined:
+  polygon envoy_proxy "Envoy" sides=6 tone=secondary/soft
+  card core_api "Order Core" icon=zap badge="gRPC" body="高并发撮合服务" tone=success/soft
+
+badge reject_badge "401 Unauthorized" @below(waf_check, 36, center) tone=danger/filled
+
+client_node@right -> waf_check@left: "Bearer Token" tone=info anim=pulse
+waf_check@right -> envoy_proxy@left: "通过" tone=success anim=pulse/fast
+envoy_proxy@right -> core_api@left straight tone=secondary anim=flow
+waf_check@bottom -> reject_badge@top: "签名失效" dashed tone=danger

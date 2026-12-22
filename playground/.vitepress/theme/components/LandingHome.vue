@@ -22,74 +22,46 @@ interface WorkbenchTab {
 
 const WORKBENCH_TABS: WorkbenchTab[] = [
   {
+    key: "cache_sim_ui",
+    label: "交互式架构沙盘",
+    exampleKey: "cache_sim_ui",
+    filename: "cache_sim_ui.mil",
+    lang: "Millus DSL · UI",
+    highlightLang: "yaml",
+    note: "切换顶部流量场景、拖动 QPS 滑块，或直接点击画布中的 API Gateway 卡片原地展开内部管线。",
+    snippet: `control scenario = tabs("缓存命中": "hit", "击穿回源": "miss", "故障熔断": "fault")
+control qps = slider(1..12, 5) unit="k QPS"
+control inspect_gw = toggle(false) label="展开网关内部"
+
+card client "Browser / App" icon=globe badge="\${qps}k QPS" tone=primary/soft
+card gateway "API Gateway (点击展开)" icon=shield @rightOf(client, 68) when="!inspect_gw":
+  on click: toggle(inspect_gw)
+
+card redis "Redis Cluster" badge="HIT · 0.4ms" @rightOf(gateway, 72) tone=success/soft when="scenario == 'hit'"
+client@right -> gateway@left: "GET /sku/42 (\${qps}k/s)" orthogonal anim=flow`,
+  },
+  {
     key: "leetcode_steps",
     label: "算法逐步演进",
     exampleKey: "leetcode_steps",
-    filename: "leetcode_steps.json",
-    lang: "JSON Spec",
-    highlightLang: "json",
-    note: "点击步骤条观察数组指针 i、单调栈元素与代码高亮行同步演进。",
-    snippet: `{
-  "playback": { "transition": "morph", "poster": "last" },
-  "elements": [
-    {
-      "id": "heights",
-      "type": "array",
-      "items": [
-        { "key": "h0", "value": "0" },
-        { "key": "h1", "value": "2" },
-        { "key": "h4", "value": "3", "tone": "danger" }
-      ],
-      "pointers": [{ "name": "i", "at": "h4", "side": "bottom" }]
-    },
-    { "id": "mono_stk", "type": "array", "orientation": "vertical", "items": [] }
-  ],
-  "steps": [
-    {
-      "chapter": "按层结算",
-      "caption": "第 1 轮弹栈：宽 w=1 × 水深 dh=1，蓄水 +1",
-      "update": {
-        "trap_code": { "highlightLines": [3, 5, 6, 7, 8] },
-        "water_badge": { "text": "累计接雨水 ans = 1" }
-      },
-      "effects": [{ "travel": "e_pop_calc", "token": { "label": "+1" } }]
-    }
-  ]
-}`,
-  },
-  {
-    key: "pipeline",
-    label: "代码行与单元格锚定",
-    exampleKey: "pipeline",
-    filename: "pipeline.json",
-    lang: "Sub-Anchor Spec",
-    highlightLang: "json",
-    note: "将鼠标悬停在左侧代码块高亮行或表格单元格上，体验双向链路聚焦。",
-    snippet: `{
-  "elements": [
-    {
-      "id": "mdx_source",
-      "type": "code-block",
-      "title": "blog-post.mdx",
-      "highlightLines": [2, 3, 4],
-      "code": "# 架构解析\\n\`\`\`illustration\\nelements: ..."
-    },
-    {
-      "id": "callout_line",
-      "type": "callout",
-      "target": "mdx_source.line_2",
-      "text": "按行号直接引出标注"
-    }
-  ],
-  "connections": [
-    {
-      "from": "mdx_source.line_2@right",
-      "to": "theme_observer@left",
-      "routing": "curved",
-      "animation": { "type": "pulse" }
-    }
-  ]
-}`,
+    filename: "leetcode_steps.mil",
+    lang: "Millus DSL · Steps",
+    highlightLang: "yaml",
+    note: "无需重写整棵 JSON：单行增量动词（shift / push / ptr / appendRow）驱动指针、单调栈与代码行同步演进。",
+    snippet: `playback morph 520ms poster=last
+
+array heights "柱高 height[]" horizontal index=true:
+  item h0 "0" label="h=0"
+  item h1 "2" label="h=2"
+  item h4 "3" label="h=3" tone=danger
+  ptr i -> h4 bottom
+
+step pop_round_1 "弹出谷底 bot=3，宽 w=1 × 水深 dh=1 → 蓄水 +1" chapter="按层结算":
+  patch trap_code highlightLines=[3, 5, 6, 7, 8]
+  mono_stk.shift()
+  mono_stk.ptr(top -> i2 right tone=warning)
+  patch water_badge text="累计接雨水 ans = 1" tone=success/soft
+  travel e_pop_calc "+1" tone=success`,
   },
   {
     key: "trace_code",
@@ -98,7 +70,7 @@ const WORKBENCH_TABS: WorkbenchTab[] = [
     filename: "build-trace.ts",
     lang: "millus/trace",
     highlightLang: "typescript",
-    note: "在构建期运行 TypeScript 状态机或真实算法，零运行时开销生成声明式步骤 JSON。",
+    note: "在构建期运行 TypeScript 状态机或真实算法，直接导出零冗余的 Millus DSL (.mil)。",
     snippet: `import { createTrace } from "millus/trace";
 
 const trace = createTrace(baseSpec, {
@@ -120,11 +92,11 @@ trace
       .travel("gateway->pg", { label: "1 SQL", tone: "success" });
   });
 
-export default trace.toSpec();`,
+export default trace.toDsl();`,
   },
 ];
 
-const activeTabKey = ref<string>("leetcode_steps");
+const activeTabKey = ref<string>("cache_sim_ui");
 const activeTab = computed(
   () =>
     WORKBENCH_TABS.find((t) => t.key === activeTabKey.value) ||
@@ -145,20 +117,14 @@ const galleryItems = computed(() =>
 const HTML_SNIPPET = `<script type="module" src="https://mahoo12138.github.io/millus/millus.bundle.js"><\/script>
 
 <ai-illustration preset="clean" responsive="reflow">
-  <script type="application/json">
-    {
-      "elements": [
-        { "id": "client", "type": "card", "title": "Client", "icon": "globe" },
-        { "id": "api", "type": "card", "title": "API", "enterAt": 1, "place": { "rightOf": "client", "gap": 64 } }
-      ],
-      "connections": [
-        { "from": "client@right", "to": "api@left", "label": "HTTPS" }
-      ],
-      "steps": [
-        { "caption": "客户端初始化请求" },
-        { "caption": "进入 API 网关", "effects": [{ "travel": "client->api" }] }
-      ]
-    }
+  <script type="text/millus">
+    card client "Client" icon=globe tone=primary/soft
+    card api "API Gateway" icon=server @rightOf(client, 64) enter=1 tone=accent/soft
+    client@right -> api@left: "HTTPS" orthogonal anim=flow
+
+    step s1 "客户端初始化请求"
+    step s2 "流量进入 API 网关":
+      travel client->api "GET /sku" tone=primary
   <\/script>
 </ai-illustration>`;
 
@@ -202,7 +168,7 @@ function toggleSiteTheme() {
             用声明式结构<br />写出可演进的技术插画
           </h1>
           <p class="hero-desc">
-            专为 Markdown 与 MDX 技术博客打造的零依赖绘图运行时。写一份 JSON 或 YAML，自动求解布局、正交路由、主题配色与 Magic Move 逐步讲解。
+            专为 Markdown 与 MDX 技术博客打造的零依赖绘图与交互图解运行时。使用面向流式优化的 <strong>Millus DSL</strong>（每行即完整语义，告别冗长 JSON），自动求解布局、正交路由、Magic Move 动画与响应式仿真沙盘。
           </p>
           <div class="hero-actions">
             <a class="btn-primary" :href="playgroundHref()">打开 Playground</a>
